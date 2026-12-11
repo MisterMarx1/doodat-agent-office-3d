@@ -5,7 +5,9 @@
  * Stable session ids keep the same 3D character across tasks.
  *
  * Leadership: Founder & CEO (Matthew) · Chief of Staff
- * C-suite under CoS: CFO · COO · CTO · CIO · CMO · CHRO
+ * C-suite under Chief of Staff: Chief Financial Officer · Chief Operating Officer ·
+ *   Chief Technology Officer · Chief Information Officer · Chief Marketing Officer ·
+ *   Chief Human Resources Officer
  * Hands-on specialists: Coder · Watcher · Reviewer
  */
 
@@ -57,37 +59,37 @@ export const DEFAULT_CREW: ReadonlyArray<Omit<PoolAgent, 'status' | 'currentTask
   },
   {
     id: 'pool-cfo',
-    name: 'CFO',
+    name: 'Chief Financial Officer',
     specialty: 'cfo',
     roleLabel: 'Workspace · resources',
   },
   {
     id: 'pool-coo',
-    name: 'COO',
+    name: 'Chief Operating Officer',
     specialty: 'coo',
     roleLabel: 'Operations · dispatch',
   },
   {
     id: 'pool-cto',
-    name: 'CTO',
+    name: 'Chief Technology Officer',
     specialty: 'cto',
     roleLabel: 'Technical execution',
   },
   {
     id: 'pool-cio',
-    name: 'CIO',
+    name: 'Chief Information Officer',
     specialty: 'cio',
-    roleLabel: 'Info · memory',
+    roleLabel: 'Info · memory · security',
   },
   {
     id: 'pool-cmo',
-    name: 'CMO',
+    name: 'Chief Marketing Officer',
     specialty: 'cmo',
     roleLabel: 'Communication · chat quality',
   },
   {
     id: 'pool-chro',
-    name: 'CHRO',
+    name: 'Chief Human Resources Officer',
     specialty: 'chro',
     roleLabel: 'Wellbeing · side-chat guard',
   },

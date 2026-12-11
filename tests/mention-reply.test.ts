@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { AgentPool } from '../server/local-agent/pool.ts';
+import { evaluateMentionReply, extractMentions } from '../server/local-agent/mention-reply.ts';
+import { OfficeChat } from '../server/local-agent/office-chat.ts';
+import type { WorkMode } from '../server/local-agent/work-mode.ts';
+
+function stubRunner() {
+  return {
+    enqueueTask: async () => ({ id: 't1', agentId: 'pool-coder', agentName: 'Coder' }),
+    setWorkspace: (p: string | null) => p,
+    getWorkspace: () => null as string | null,
+    setWorkMode: (m: WorkMode) => m,
+    getWorkMode: () => 'repo' as WorkMode,
+  };
+}
+
+describe('extractMentions', () => {
+  it('finds named agents and skips the speaker', () => {
+    const hits = extractMentions('Hey Watcher — anything moving?', 'pool-coder');
+    expect(hits.map((h) => h.id)).toEqual(['pool-watcher']);
+  });
+
+  it('does not treat Matthew as an auto-reply target', () => {
+    expect(extractMentions('Thanks Matthew', 'pool-cos')).toEqual([]);
+  });
+});
+
+describe('evaluateMentionReply', () => {
+  const always = () => 0; // force accept when otherwise borderline
+
+  it('replies to a direct ask at the named role', () => {
+    const d = evaluateMentionReply({
+      mentionedId: 'pool-watcher',
+      mentionedName: 'Watcher',
+      fromId: 'pool-coder',
+      fromName: 'Coder',
+      text: 'Hey Watcher, anything moving on the board?',
+      rng: always,
+    });
+    expect(d.reply).toBe(true);
+    expect(d.text).toMatch(/Coder/);
+    expect(d.reason).toBe('direct_ask');
+  });
+
+  it('usually stays quiet on a pure name-drop', () => {
+    const d = evaluateMentionReply({
+      mentionedId: 'pool-reviewer',
+      mentionedName: 'Reviewer',
+      fromId: 'pool-cto',
+      fromName: 'Chief Technology Officer',
+      text: 'Talked to Reviewer earlier about process.',
+      rng: () => 0.99,
+    });
+    expect(d.reply).toBe(false);
+    expect(d.reason).toBe('name_drop');
+  });
+});
+
+describe('OfficeChat mention fan-out', () => {
+  it('lets ambient-style mention optionally produce a mention-reply line', () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner());
+    chat.stopAmbientBanter();
+    const before = chat.list(200).length;
+    const replies = chat.considerMentionReplies(
+      {
+        id: 'x',
+        ts: Date.now(),
+        kind: 'say',
+        channel: 'office',
+        tags: ['banter'],
+        from: 'Coder',
+        fromId: 'pool-coder',
+        text: 'Hey Watcher, anything moving on the board?',
+        face: '💻',
+        color: '#6EE7D8',
+      },
+      () => 0,
+    );
+    expect(replies.length).toBeGreaterThanOrEqual(1);
+    expect(replies[0]!.fromId).toBe('pool-watcher');
+    expect(replies[0]!.tags).toContain('mention-reply');
+    expect(chat.list(200).length).toBe(before + replies.length);
+  });
+
+  it('does not loop mention-replies into further fan-out', () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner());
+    chat.stopAmbientBanter();
+    const replies = chat.considerMentionReplies(
+      {
+        id: 'y',
+        ts: Date.now(),
+        kind: 'say',
+        channel: 'office',
+        tags: ['banter', 'mention-reply'],
+        from: 'Watcher',
+        fromId: 'pool-watcher',
+        text: 'Coder — board is quiet.',
+        face: '👀',
+        color: '#FFB36B',
+      },
+      () => 0,
+    );
+    expect(replies).toEqual([]);
+  });
+});

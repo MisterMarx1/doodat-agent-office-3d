@@ -89,14 +89,14 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 
 - **Founder & CEO** (`pool-ceo`) — Matthew’s avatar; never acquired for specialty work.
 - **Chief of Staff** (`pool-cos`) — only recipient of Matthew’s chat; triages workspace / work / banter; may self-handle or delegate.
-- **C-suite under CoS** (same capability tier as CoS; **never** receive Matthew directly — `fromCos` required):
-  - **CFO** — workspace / resources
-  - **COO** — operations / dispatch
-  - **CTO** — technical execution
-  - **CIO** — info / memory
-  - **CMO** — communication / chat quality
-  - **CHRO** — wellbeing / side-chat guard
-- **Hands-on specialists:** Coder · Watcher · Reviewer (still routed by CoS for file/ops work).
+- **C-suite under Chief of Staff** (same capability tier; **never** receive Matthew directly — `fromCos` required). Titles spelled out in UI/docs (no shorthand):
+  - **Chief Financial Officer** — workspace / resources
+  - **Chief Operating Officer** — operations / dispatch
+  - **Chief Technology Officer** — technical execution
+  - **Chief Information Officer** — info / memory / security
+  - **Chief Marketing Officer** — communication / message quality
+  - **Chief Human Resources Officer** — wellbeing / crew guard
+- **Hands-on specialists:** Coder · Watcher · Reviewer (still routed by Chief of Staff for file/ops work).
 
 **Workspace:** default is **none**. `AGENT_OFFICE_WORKSPACE` / `startServer({ agentWorkspace })` seed a fallback lock. CoS infers set/clear from **plain chat** (no slash syntax). Locked path applies to all agents until changed. **Matt's Mission Control** chalkboard (`textures.ts` / `WallDecor`): fixed green+white header **Matt's Mission Control** (never the folder name); muted gray line below shows the locked repo **basename** (e.g. `other-project`) or `no workspace` when unset. Doodat mode still swaps the whole board for the LED TV.
 
@@ -108,10 +108,11 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 
 - Single shipped channel id `office`; every message has `tags` (`task` | `banter` | …) so we can split later without a rewrite.
 - Matthew → CoS only. Workers never post raw; CoS **quality-gates** task drafts, requests fixes on fail, and on pass relays **as the worker** in the channel. Freeform / ambient banter is **not** quality-gated and is **not** blocked by empty workspace or doodat mode.
-- Ambient banter ticker posts occasional idle crew lines into the channel; each speak chooses a per-message **face-only** `emote` (chat name + floating 3D glyph) — not a fixed role map; no objects/symbols.
+- Ambient banter (`ambient-banter.ts`): room-aware (place, gaze, activity, who’s present), role-voiced (Coder sounds like a coder; Chief Marketing Officer like a marketer; Chief Information Officer like info-sec), dark-empath (warm/kind, firm if provoked). C-suite titles are always fully spelled out. Never meta about the channel UI. Face-only `emote` woven into the line (chat + speech bubbles).
+- **Scene-change group reactions:** `setWorkMode` / `setWorkspace` → `OfficeChat.noteSceneChange` → riffing crew lines for doodat mode, new repo lock, Mission Control clear, and local-repo mode (tags `banter`+`mode`).
 - **Founder dispatch:** `POST /api/local-agent/founder-message` lets Grok Build post as Matthew only with `matthewPermission: true`. Author stays Matthew; `relayVia` / `relayLabel` mark “via Grok Build” in chat, speech bubbles, CoS triage, and logs.
 - **Append-only log:** every channel push → `company-channel.jsonl` in the locked workspace root, or `<repo>/logs/` when none. Never truncated. History button in the chat panel loads it via `GET /api/local-agent/chat/history`.
-- **WoW-style mentions + whispers:** agent names in channel text are colored links that open a whisper. Whispers are private (`POST /api/local-agent/whispers`) — not in the public scroll. Soft (default) = mid-task context (factor in, resume; no hard abort, no wait-for-done). Blocking = any **superior** may pause a subordinate; work is **not** drafted and **not** restarted — an escalation report goes to the blocker’s superior (chain prepared to Founder & CEO); each level decides reassign / coach / absorb / pass_up (`hierarchy.ts`).
+- **WoW-style mentions + whispers:** agent names in channel text are colored links that open a whisper. A public **mention** also notifies the named agent to *consider* a channel reply (`mention-reply.ts` via `OfficeChat.push` / ambient banter) — they evaluate content + role and only post if warranted (tag `mention-reply`; no auto-post, no reply loops). Whispers stay private (`POST /api/local-agent/whispers`). Soft (default) = mid-task context drained into `runAgentLoop` between rounds (`drainSoft` / `formatSoftContext`). Blocking = any **superior** may pause a subordinate; work is **not** drafted and **not** restarted — escalation walks the full hierarchy to Founder & CEO (`hierarchy.ts` / `WhisperInbox.resolveEscalation`).
 - Idle desk agents mostly stay near desks (labels readable) with short tethered lounge roams; overflow agents free-wander.
 - UI absorbs former TaskIntake: model pick, crew chips, progress, run-after-typing, Ollama badge; panel can collapse to a bar (persisted in `localStorage`).
 

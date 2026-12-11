@@ -71,7 +71,8 @@ export function immediateSuperiorId(agentId: string): string | null {
 
 /**
  * Full escalation chain from `fromId` upward to Founder (exclusive of fromId).
- * e.g. Coder → [CoS, Founder], CFO → [CoS, Founder], CoS → [Founder], Founder → []
+ * e.g. Coder → [Chief of Staff, Founder], Chief Financial Officer → [Chief of Staff, Founder],
+ * Chief of Staff → [Founder], Founder → []
  */
 export function escalationChainToFounder(fromId: string): string[] {
   const chain: string[] = [];

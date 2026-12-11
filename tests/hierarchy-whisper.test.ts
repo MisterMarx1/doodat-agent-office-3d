@@ -56,7 +56,7 @@ describe('blocking escalation (no draft / no restart)', () => {
     expect(r.reportToId).toBe('pool-cos');
     expect(r.chainAbove).toEqual([MATTHEW_ID]);
     expect(r.decision).toBe('pending');
-    expect(formatEscalationReport(r)).toMatch(/CTO blocked Coder/);
+    expect(formatEscalationReport(r)).toMatch(/Chief Technology Officer blocked Coder/);
     expect(formatEscalationReport(r)).toMatch(/Off-brand palette/);
     expect(formatEscalationReport(r)).not.toMatch(/draft|restart/i);
   });
@@ -85,5 +85,58 @@ describe('blocking escalation (no draft / no restart)', () => {
     const absorbed = inbox.resolveEscalation(MATTHEW_ID, 'pool-coder', 'absorb');
     expect(absorbed?.decision).toBe('absorb');
     expect(inbox.peekBlocking('pool-coder')).toBeUndefined();
+  });
+
+  it('formats soft mid-task context for the agent loop and drains the queue', () => {
+    const inbox = new WhisperInbox();
+    inbox.deliver({
+      id: 's1',
+      ts: Date.now(),
+      fromId: 'pool-cos',
+      from: 'Chief of Staff',
+      toId: 'pool-coder',
+      to: 'Coder',
+      text: 'Prefer the smaller hero copy',
+      mode: 'soft',
+    });
+    inbox.deliver({
+      id: 's2',
+      ts: Date.now(),
+      fromId: 'pool-cto',
+      from: 'Chief Technology Officer',
+      toId: 'pool-coder',
+      to: 'Coder',
+      text: 'Keep the interface thin',
+      mode: 'soft',
+    });
+    const soft = inbox.drainSoft('pool-coder');
+    expect(soft).toHaveLength(2);
+    const ctx = inbox.formatSoftContext(soft);
+    expect(ctx).toMatch(/WHISPERS \(soft mid-task context/);
+    expect(ctx).toMatch(/Prefer the smaller hero copy/);
+    expect(ctx).toMatch(/Keep the interface thin/);
+    expect(ctx).toMatch(/do not abandon/);
+    expect(inbox.drainSoft('pool-coder')).toEqual([]);
+  });
+
+  it('pass_up walks the full chain to Founder & CEO', () => {
+    const inbox = new WhisperInbox();
+    // C-suite blocks hands-on → report lands on Chief of Staff
+    inbox.deliver({
+      id: 'w2',
+      ts: Date.now(),
+      fromId: 'pool-cto',
+      from: 'Chief Technology Officer',
+      toId: 'pool-coder',
+      to: 'Coder',
+      text: 'Wrong abstraction',
+      mode: 'blocking',
+      taskSummary: 'Refactor auth',
+    });
+    expect(inbox.listEscalations('pool-cos')).toHaveLength(1);
+    const forwarded = inbox.resolveEscalation('pool-cos', 'pool-coder', 'pass_up');
+    expect(forwarded?.reportToId).toBe(MATTHEW_ID);
+    expect(inbox.listEscalations(MATTHEW_ID).some((r) => r.decision === 'pending')).toBe(true);
+    expect(inbox.peekBlocking('pool-coder')).toBeTruthy();
   });
 });

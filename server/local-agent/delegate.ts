@@ -24,6 +24,9 @@ export interface DelegateContext {
   /** Progress sink (parent task record). */
   onProgress?: (event: string, detail?: string) => void;
   onEvent?: (ev: NormalizedEvent) => void;
+  /** Soft / blocking whisper hooks for pool peers mid-delegate. */
+  drainSoftWhispers?: (agentId: string) => string | null;
+  peekBlockingWhisper?: (agentId: string) => string | null;
 }
 
 export interface DelegateArgs {
@@ -84,6 +87,8 @@ export async function runDelegateTask(
         skipSessionStart: true,
         onProgress: ctx.onProgress,
         onEvent: ctx.onEvent,
+        drainSoftWhispers: () => ctx.drainSoftWhispers?.(peer.id) ?? null,
+        peekBlockingWhisper: () => ctx.peekBlockingWhisper?.(peer.id) ?? null,
       });
       ctx.pool.release(peer.id, result.ok);
       const summary = result.ok

@@ -43,6 +43,16 @@ export interface AgentLoopOptions {
     task: string;
     specialty?: string;
   }) => Promise<{ ok: boolean; result: string }>;
+  /**
+   * Soft mid-task whispers: drained between rounds and injected as user context
+   * so the agent incorporates them without abandoning the current task.
+   */
+  drainSoftWhispers?: () => string | null;
+  /**
+   * Blocking whisper check — when non-null, the loop pauses cleanly (no draft
+   * restart) so escalation can run upward.
+   */
+  peekBlockingWhisper?: () => string | null;
 }
 
 export interface AgentLoopResult {
@@ -251,6 +261,23 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
     for (let i = 0; i < maxRounds; i++) {
       rounds = i + 1;
       progress('round.start', `round=${rounds}/${maxRounds}`);
+
+      const blockNotice = opts.peekBlockingWhisper?.();
+      if (blockNotice) {
+        progress('whisper.blocking', 'superior pause — escalating upward');
+        messages.push({ role: 'user', content: blockNotice });
+        summary = 'Paused by blocking whisper — escalated upward (not a draft restart).';
+        push(baseEv(opts, sessionId, 'turn.stop', { detail: summary.slice(0, 120) }));
+        return { ok: false, sessionId, model: opts.model, summary, rounds, error: 'blocking_whisper' };
+      }
+
+      // Soft whispers: inject between rounds (and before round 1 if already queued).
+      const softCtx = opts.drainSoftWhispers?.();
+      if (softCtx) {
+        progress('whisper.soft', `mid-task context chars=${softCtx.length}`);
+        messages.push({ role: 'user', content: softCtx });
+      }
+
       push(baseEv(opts, sessionId, 'tool.start', { toolName: 'Think', toolUseId: `think-${i}`, detail: `round ${rounds}` }));
 
       const assistant = await chat(opts.baseUrl, opts.model, messages, tools, progress);

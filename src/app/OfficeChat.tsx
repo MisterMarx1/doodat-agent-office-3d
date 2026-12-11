@@ -170,12 +170,12 @@ const MENTION_TARGETS: ReadonlyArray<{ id: string; name: string; color: string }
   { id: 'pool-reviewer', name: 'Reviewer', color: '#7FB8FF' },
   { id: 'pool-watcher', name: 'Watcher', color: '#FFB36B' },
   { id: 'pool-coder', name: 'Coder', color: '#6EE7D8' },
-  { id: 'pool-chro', name: 'CHRO', color: '#FBBF24' },
-  { id: 'pool-cmo', name: 'CMO', color: '#F472B6' },
-  { id: 'pool-cio', name: 'CIO', color: '#C084FC' },
-  { id: 'pool-cto', name: 'CTO', color: '#38BDF8' },
-  { id: 'pool-coo', name: 'COO', color: '#FB923C' },
-  { id: 'pool-cfo', name: 'CFO', color: '#34D399' },
+  { id: 'pool-chro', name: 'Chief Human Resources Officer', color: '#FBBF24' },
+  { id: 'pool-cmo', name: 'Chief Marketing Officer', color: '#F472B6' },
+  { id: 'pool-cio', name: 'Chief Information Officer', color: '#C084FC' },
+  { id: 'pool-cto', name: 'Chief Technology Officer', color: '#38BDF8' },
+  { id: 'pool-coo', name: 'Chief Operating Officer', color: '#FB923C' },
+  { id: 'pool-cfo', name: 'Chief Financial Officer', color: '#34D399' },
 ].sort((a, b) => b.name.length - a.name.length);
 
 function renderMentionText(

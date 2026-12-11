@@ -28,6 +28,13 @@ import {
   type WhisperMode,
 } from './hierarchy.ts';
 import {
+  composeAmbientBanter,
+  composeSceneChangeReactions,
+  looksLikeMetaChatBanter,
+  type SceneChangeEvent,
+} from './ambient-banter.ts';
+import { evaluateMentionReply, extractMentions } from './mention-reply.ts';
+import {
   csuiteName,
   inferSpecialty,
   isCsuiteSpecialty,
@@ -77,7 +84,8 @@ export type ChatTag =
   | 'system'
   | 'relay'
   | 'review'
-  | 'founder';
+  | 'founder'
+  | 'mention-reply';
 
 export type ChatKind = 'say' | 'emote' | 'task' | 'system';
 
@@ -222,30 +230,6 @@ export function isFaceEmote(emote: string): boolean {
   return FACE_EMOTE_SET.has(emote);
 }
 
-const AMBIENT_LINES: ReadonlyArray<{ fromId: string; from: string; text: string }> = [
-  { fromId: 'pool-cos', from: 'Chief of Staff', text: 'Anyone need a hand before the next ask lands?' },
-  { fromId: 'pool-cfo', from: 'CFO', text: 'Resources look quiet — good window to lock a workspace.' },
-  { fromId: 'pool-coo', from: 'COO', text: 'Dispatch lane is clear. Ping me when something needs routing.' },
-  { fromId: 'pool-cto', from: 'CTO', text: 'Happy to dig into a technical spike if one shows up.' },
-  { fromId: 'pool-cio', from: 'CIO', text: 'Notes are tidy. Drop context and I’ll file it.' },
-  { fromId: 'pool-cmo', from: 'CMO', text: 'Channel’s calm — keep lines short and tagged.' },
-  { fromId: 'pool-chro', from: 'CHRO', text: 'Stretch break? Desk legs get stiff around here.' },
-  { fromId: 'pool-coder', from: 'Coder', text: 'Standing by with the editor warm.' },
-  { fromId: 'pool-watcher', from: 'Watcher', text: 'Board’s quiet. I’ll flag anything that moves.' },
-  { fromId: 'pool-reviewer', from: 'Reviewer', text: 'Ready to rubber-stamp or push back — your call.' },
-  { fromId: 'pool-cos', from: 'Chief of Staff', text: 'No workspace locked yet is fine — chat stays open either way.' },
-  { fromId: 'pool-cto', from: 'CTO', text: 'Doodat or repo, same crew. Just say the mode.' },
-  { fromId: 'pool-cmo', from: 'CMO', text: 'Who’s grabbing coffee? Figuratively speaking.' },
-  { fromId: 'pool-coder', from: 'Coder', text: 'I could use a small task to stay sharp.' },
-  { fromId: 'pool-chro', from: 'CHRO', text: 'Side-chat health looks good. Keep it friendly.' },
-  // Name mentions → WoW-style links in the company channel UI.
-  { fromId: 'pool-coder', from: 'Coder', text: 'Hey Watcher — anything moving on the board?' },
-  { fromId: 'pool-watcher', from: 'Watcher', text: 'Coder, still quiet here. Reviewer free if you need eyes.' },
-  { fromId: 'pool-reviewer', from: 'Reviewer', text: 'CTO, ping me when there’s output to check.' },
-  { fromId: 'pool-cos', from: 'Chief of Staff', text: 'CFO and COO, lane looks clear if Matthew drops a path.' },
-  { fromId: 'pool-cto', from: 'CTO', text: 'Coder, keep the editor warm — I’ll route tech work your way.' },
-];
-
 const FACES: Record<string, string> = {
   matthew: '🧐',
   'pool-ceo': '🧐',
@@ -358,22 +342,35 @@ export class OfficeChat {
 
   /**
    * Idle side-chat among the crew. Not gated on workspace or doodat mode.
-   * Freeform banter bypasses the CoS quality gate (that gate is for task/relay drafts only).
+   * Room-aware, role-voiced, dark-empath — never meta about the channel UI.
    */
-  tickAmbientBanter(now = Date.now()): OfficeChatMessage | null {
+  tickAmbientBanter(now = Date.now(), rng = Math.random): OfficeChatMessage | null {
     if (now - this.lastBanterAt < AGENT_BANTER_COOLDOWN_MS) return null;
     if (now - this.lastUserAt < 6_000) return null;
-    const idle = this.pool.list().filter((m) => m.status === 'idle' && m.id !== 'pool-ceo');
+    const present = this.pool.list();
+    const idle = present.filter((m) => m.status === 'idle' && m.id !== 'pool-ceo');
     if (!idle.length) return null;
-    const idleIds = new Set(idle.map((m) => m.id));
-    const lines = AMBIENT_LINES.filter((l) => idleIds.has(l.fromId));
-    const line =
-      lines[Math.floor(Math.random() * lines.length)] ??
-      (() => {
-        const s = idle[Math.floor(Math.random() * idle.length)]!;
-        return { fromId: s.id, from: s.name, text: 'Anyone else restless, or just me?' };
-      })();
-    const speaker = idle.find((m) => m.id === line.fromId) ?? idle[0]!;
+    const speaker = idle[Math.floor(rng() * idle.length)]!;
+    const seedEmote = chooseEmote(speaker.roleLabel);
+    let line = composeAmbientBanter({
+      speaker,
+      present,
+      workMode: this.runner.getWorkMode(),
+      workspace: this.runner.getWorkspace(),
+      emote: seedEmote,
+      rng,
+    });
+    if (looksLikeMetaChatBanter(line.text)) {
+      line = composeAmbientBanter({
+        speaker,
+        present,
+        workMode: this.runner.getWorkMode(),
+        workspace: this.runner.getWorkspace(),
+        emote: seedEmote,
+        rng,
+      });
+    }
+    const emote = chooseEmote(line.text) || seedEmote;
     this.lastBanterAt = now;
     return this.push({
       kind: 'say',
@@ -383,8 +380,33 @@ export class OfficeChat {
       text: line.text,
       face: FACES[speaker.id] || '🙂',
       color: COLORS[speaker.id] || '#94A3B8',
-      emote: chooseEmote(line.text),
+      emote,
     });
+  }
+
+  /**
+   * Workspace / mode flips → crew notices together and riffs on each other
+   * (LED TV, chalkboard repo name, quiet Mission Control).
+   */
+  noteSceneChange(event: SceneChangeEvent, rng = Math.random): OfficeChatMessage[] {
+    const reactions = composeSceneChangeReactions(event, this.pool.list(), rng);
+    const out: OfficeChatMessage[] = [];
+    for (const r of reactions) {
+      out.push(
+        this.push({
+          kind: 'say',
+          tags: ['banter', 'mode'],
+          from: r.name,
+          fromId: r.id,
+          text: r.text,
+          face: FACES[r.id] || '🙂',
+          color: COLORS[r.id] || '#94A3B8',
+          emote: chooseEmote(r.text),
+        }),
+      );
+    }
+    if (out.length) this.lastBanterAt = Date.now();
+    return out;
   }
 
   subscribe(fn: (m: OfficeChatMessage) => void): () => void {
@@ -908,18 +930,18 @@ export class OfficeChat {
 
   private acceptDraft(name: string): string {
     switch (name) {
-      case 'CFO':
+      case 'Chief Financial Officer':
         return 'On the resources — locking scope to the workspace.';
-      case 'COO':
+      case 'Chief Operating Officer':
         return 'Ops has it — lining up the dispatch.';
-      case 'CTO':
+      case 'Chief Technology Officer':
         return 'Taking the technical execution.';
-      case 'CIO':
+      case 'Chief Information Officer':
         return 'Pulling the memory and notes.';
-      case 'CMO':
+      case 'Chief Marketing Officer':
         return 'Tuning the message for the channel.';
-      case 'CHRO':
-        return 'Watching pace and side-chat health.';
+      case 'Chief Human Resources Officer':
+        return 'Watching pace and crew wellbeing.';
       case 'Coder':
         return 'On it — opening the workspace.';
       case 'Watcher':
@@ -946,7 +968,12 @@ export class OfficeChat {
   }
 
   private push(
-    partial: Omit<OfficeChatMessage, 'id' | 'ts' | 'channel'> & { ts?: number; channel?: ChatChannelId },
+    partial: Omit<OfficeChatMessage, 'id' | 'ts' | 'channel'> & {
+      ts?: number;
+      channel?: ChatChannelId;
+      /** Skip mention fan-out (used for mention-replies to avoid loops). */
+      skipMentionFanout?: boolean;
+    },
   ): OfficeChatMessage {
     const text = partial.text.slice(0, 500);
     const wantsEmote =
@@ -978,7 +1005,54 @@ export class OfficeChat {
     void appendChannelMessage(m, this.runner.getWorkspace()).catch(() => {
       /* disk full / permission — live chat still works */
     });
+    if (!partial.skipMentionFanout) {
+      this.considerMentionReplies(m);
+    }
     return m;
+  }
+
+  /**
+   * When a channel line names another agent, that agent may optionally reply.
+   * Evaluation is role + content based — not an auto-post for every mention.
+   * Ambient banter lines that name someone go through the same path via push().
+   */
+  considerMentionReplies(source: OfficeChatMessage, rng?: () => number): OfficeChatMessage[] {
+    if (source.kind === 'system' || source.kind === 'emote') return [];
+    if (source.tags.includes('mention-reply')) return [];
+    if (source.fromId === 'system') return [];
+
+    const mentioned = extractMentions(source.text, source.fromId).slice(0, 2);
+    const out: OfficeChatMessage[] = [];
+    for (const hit of mentioned) {
+      // Busy agents still "hear" the mention but are less likely — evaluateMentionReply
+      // already applies skips; we additionally soft-skip if pool marks them busy.
+      const member = this.pool.list().find((m) => m.id === hit.id);
+      if (member?.status === 'busy' && (rng ?? Math.random)() > 0.25) continue;
+
+      const decision = evaluateMentionReply({
+        mentionedId: hit.id,
+        mentionedName: hit.name,
+        fromId: source.fromId,
+        fromName: source.from,
+        text: source.text,
+        rng,
+      });
+      if (!decision.reply || !decision.text) continue;
+
+      out.push(
+        this.push({
+          kind: 'say',
+          tags: ['banter', 'mention-reply'],
+          from: hit.name,
+          fromId: hit.id,
+          text: decision.text,
+          face: FACES[hit.id] || '🙂',
+          color: COLORS[hit.id] || '#94A3B8',
+          skipMentionFanout: true,
+        }),
+      );
+    }
+    return out;
   }
 }
 
@@ -1043,6 +1117,12 @@ function resolveCosRoute(specialty: AgentSpecialty): {
       hat: specialty,
     };
   }
-  // general → CTO as default technical owner under CoS (never Matthew→C-suite direct)
-  return { specialty: 'cto', label: 'CTO', fromCos: true, selfHandle: false, hat: 'cto' };
+  // general → Chief Technology Officer as default technical owner under Chief of Staff
+  return {
+    specialty: 'cto',
+    label: 'Chief Technology Officer',
+    fromCos: true,
+    selfHandle: false,
+    hat: 'cto',
+  };
 }

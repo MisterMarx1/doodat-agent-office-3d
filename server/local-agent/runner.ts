@@ -111,14 +111,29 @@ export class LocalAgentRunner {
   }
 
   setWorkMode(mode: WorkMode): WorkMode {
+    const prev = this.workMode;
     this.workMode = mode;
+    if (prev !== mode) {
+      if (mode === 'doodat') this.chat.noteSceneChange({ kind: 'doodat_on' });
+      else this.chat.noteSceneChange({ kind: 'repo_mode' });
+    }
     return this.workMode;
   }
 
   /** Lock (or clear) the shared workspace; entering a path also leaves doodat mode. */
   setWorkspace(next: string | null): string | null {
+    const prev = this.workspaceRoot;
     this.workspaceRoot = next?.trim() ? path.resolve(next.trim()) : null;
     if (this.workspaceRoot) this.workMode = 'repo';
+    const changed = (prev ?? null) !== this.workspaceRoot;
+    if (changed) {
+      if (this.workspaceRoot) {
+        const label = this.workspaceRoot.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? 'workspace';
+        this.chat.noteSceneChange({ kind: 'repo_lock', label });
+      } else if (this.workMode === 'repo') {
+        this.chat.noteSceneChange({ kind: 'repo_clear' });
+      }
+    }
     return this.workspaceRoot;
   }
 
@@ -366,6 +381,15 @@ export class LocalAgentRunner {
         sessionId: agent.id,
         depth: 0,
         workMode: this.workMode,
+        drainSoftWhispers: () => {
+          const soft = this.whispers.drainSoft(agent.id);
+          const ctx = this.whispers.formatSoftContext(soft);
+          return ctx || null;
+        },
+        peekBlockingWhisper: () => {
+          const b = this.whispers.peekBlocking(agent.id);
+          return b ? this.whispers.formatBlockingNotice(b) : null;
+        },
         onProgress: (event, detail) => this.appendProgress(rec, event, detail),
         onDelegate: (args) =>
           runDelegateTask(
@@ -380,6 +404,15 @@ export class LocalAgentRunner {
               workspaceRoot,
               projectName: doodat ? 'doodat.ai' : 'workspace',
               onProgress: (event, detail) => this.appendProgress(rec, event, detail),
+              drainSoftWhispers: (agentId) => {
+                const soft = this.whispers.drainSoft(agentId);
+                const ctx = this.whispers.formatSoftContext(soft);
+                return ctx || null;
+              },
+              peekBlockingWhisper: (agentId) => {
+                const b = this.whispers.peekBlocking(agentId);
+                return b ? this.whispers.formatBlockingNotice(b) : null;
+              },
             },
             args,
           ),

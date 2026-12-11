@@ -68,7 +68,7 @@ describe('AgentPool specialty routing', () => {
     expect(isCsuiteSpecialty(bypass!.specialty)).toBe(false);
 
     const cto = pool.acquireCsuite('cto', 't-cto');
-    expect(cto?.name).toBe('CTO');
+    expect(cto?.name).toBe('Chief Technology Officer');
     expect(cto?.specialty).toBe('cto');
 
     for (const hat of CSUITE_SPECIALTIES) {
