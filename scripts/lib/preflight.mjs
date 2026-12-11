@@ -6,7 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 
 /** Packages whose absence means "npm install" was not run (or failed). */
-export const REQUIRED_DEPENDENCIES = Object.freeze(['vite', 'three', 'ws', 'esbuild']);
+export const REQUIRED_DEPENDENCIES = Object.freeze(['esbuild', 'three', 'ws', 'react', 'react-dom']);
 
 /** Names of required packages missing from <root>/node_modules. */
 export function missingDependencies(root, deps = REQUIRED_DEPENDENCIES) {
@@ -52,7 +52,7 @@ export async function probeAgentOffice(baseUrl, timeoutMs = 1000) {
   }
   try {
     const body = res.ok ? await res.json() : null;
-    if (body && typeof body === 'object' && body.name === 'agent-office-3d') return { kind: 'agent-office', body };
+    if (body && typeof body === 'object' && (body.name === 'doodat-agent-office-3d' || body.name === 'agent-office-3d')) return { kind: 'agent-office', body };
   } catch {
     // not JSON -> not us
   }

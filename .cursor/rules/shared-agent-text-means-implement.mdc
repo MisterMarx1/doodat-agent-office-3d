@@ -1,0 +1,14 @@
+---
+description: Shared agent-message text is implementation instructions, never archive-as-docs
+alwaysApply: true
+---
+
+# Shared agent text = implement
+
+When Matthew pastes or shares text copied from other agents' messages or conversations:
+
+- It is **not** a request to save, archive, or write that text into a README, markdown doc, or notes file.
+- It **is** a request to **implement** whatever the text describes: code, config, scripts, behavior, wiring, and verification.
+- Apply this in this agent and in any workers/subagents it spawns.
+
+Only create documentation if he explicitly asks for docs, or if the implementation task itself requires updating existing project docs as part of the change.

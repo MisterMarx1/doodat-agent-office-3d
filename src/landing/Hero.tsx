@@ -54,7 +54,7 @@ function HeroTerminal() {
         <span className="size-2.5 rounded-full bg-ink-600" aria-hidden="true" />
         <span className="size-2.5 rounded-full bg-ink-600" aria-hidden="true" />
         <span className="size-2.5 rounded-full bg-brand/80" aria-hidden="true" />
-        <span className="ml-2 truncate font-mono text-[11px] text-ink-400">~/agent-office-3d</span>
+        <span className="ml-2 truncate font-mono text-[11px] text-ink-400">~/doodat-agent-office-3d</span>
       </div>
       <div className="min-h-[17.5rem] overflow-hidden px-4 py-4 font-mono text-[12.5px] leading-6 sm:text-[13px]" aria-hidden="true">
         <p>
@@ -95,7 +95,7 @@ export function Hero() {
           <div className="flex flex-wrap gap-x-3 gap-y-1">
             <Tag>{t('landing.hero.tagOss')}</Tag>
             <Tag tone="muted">v{__APP_VERSION__}</Tag>
-            <Tag tone="muted">claude code</Tag>
+            <Tag tone="muted">local agents</Tag>
           </div>
           <h1 id="hero-title" className="mt-6 text-5xl leading-[1.02] font-semibold tracking-tight text-ink-100 sm:text-6xl lg:text-7xl">
             Agent Office <span className="text-brand">3D</span>

@@ -7,11 +7,11 @@ import { CodeBlock, ExternalLink, InlineCode, Reveal, Section } from './ui.tsx';
 const STEPS: { id: string; lines: string[] }[] = [
   {
     id: 'clone',
-    lines: [`git clone ${REPO_URL}.git`, 'cd agent-office-3d', 'npm install'],
+    lines: [`git clone ${REPO_URL}.git doodat-agent-office-3d`, 'cd doodat-agent-office-3d', 'npm install'],
   },
   { id: 'setup', lines: ['npm run setup'] },
   { id: 'start', lines: ['npm start'] },
-  { id: 'session', lines: ['# in any project folder, in another terminal', 'claude'] },
+  { id: 'session', lines: ['# in any project folder, in another terminal', '# start a local agent session'] },
 ];
 
 const COMMANDS: { cmd: string; key: string }[] = [
@@ -53,7 +53,7 @@ export function Install() {
                     {t(`landing.install.${step.id}.title`)}
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-ink-300">{t(`landing.install.${step.id}.body`)}</p>
-                  <CodeBlock className="mt-4" lines={step.lines} title={step.id === 'session' ? 'claude code' : 'agent-office-3d'} />
+                  <CodeBlock className="mt-4" lines={step.lines} title={step.id === 'session' ? 'local agent' : 'doodat-agent-office-3d'} />
                   {step.id === 'setup' && (
                     <ul className="mt-4 space-y-1.5 text-sm text-ink-300">
                       {(['user', 'project', 'skip'] as const).map((scope) => (
@@ -79,7 +79,7 @@ export function Install() {
             <ul className="mt-3">
               <Requirement name="Node.js">&gt;= 20.19</Requirement>
               <Requirement name="Git">{t('landing.install.req.any')}</Requirement>
-              <Requirement name="Claude Code">&gt;= 2.1 · {t('landing.install.req.liveOnly')}</Requirement>
+              <Requirement name="Local agent hooks">&gt;= 2.1 · {t('landing.install.req.liveOnly')}</Requirement>
               <Requirement name={t('landing.install.req.browser')}>WebGL</Requirement>
             </ul>
           </Reveal>

@@ -1,6 +1,5 @@
-import { defineConfig } from 'vitest/config';
-
-export default defineConfig({
+/** Vitest config (plain ESM — no Vite config bundler). */
+export default {
   define: {
     __DEPLOY_TARGET__: JSON.stringify('local'),
     __APP_VERSION__: JSON.stringify('test'),
@@ -10,4 +9,4 @@ export default defineConfig({
     environment: 'node',
     testTimeout: 20000,
   },
-});
+};

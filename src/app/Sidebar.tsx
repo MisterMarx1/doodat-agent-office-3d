@@ -3,7 +3,7 @@ import type { AgentSnapshot } from '../../shared/protocol.ts';
 import { useT } from '../i18n/index.ts';
 import { useOfficeStore, type DataMode } from '../state/store.ts';
 import { activityText, formatAgo, formatClock, shortSession } from './format.ts';
-import { activityMatches, filterOptions, groupAgents } from './grouping.ts';
+import { activityMatches, filterOptions, groupAgents, rankActivityForYou, type ActivitySortMode } from './grouping.ts';
 import { trapTabKey, useNow, useRestoreFocus, useStaleLive } from './hooks.ts';
 import { lookupMessage } from './messages.ts';
 import { IconClose, IconList, IconUsers } from './icons.tsx';
@@ -306,7 +306,9 @@ function AgentRow({ agent, now, nested = false, onPicked }: { agent: AgentSnapsh
           </span>
         </span>
         <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-ink-400">
-          <span className="truncate">{agent.role ?? (agent.kind === 'subagent' ? t('app.detail.subagent') : t('app.detail.mainAgent'))}</span>
+          <span className="truncate">
+            {agent.role ?? (agent.kind === 'subagent' ? t('app.detail.subagent') : t('app.detail.mainAgent'))}
+          </span>
           <span aria-hidden="true">·</span>
           <span className="shrink-0 font-mono">{agent.shortId}</span>
         </span>
@@ -362,10 +364,17 @@ function ActivityTab({ mode, onPicked }: { mode: DataMode; onPicked?: () => void
   const activity = useOfficeStore((s) => s.activity);
   const agents = useOfficeStore((s) => s.agents);
   const filters = useOfficeStore((s) => s.filters);
+  const selectedKey = useOfficeStore((s) => s.selectedKey);
+  const followKey = useOfficeStore((s) => s.followKey);
   const select = useOfficeStore((s) => s.select);
-  const entries = useMemo(() => activity.filter((e) => activityMatches(e, filters)), [activity, filters]);
+  const [sortMode, setSortMode] = useState<ActivitySortMode>('foryou');
+  const filtered = useMemo(() => activity.filter((e) => activityMatches(e, filters)), [activity, filters]);
+  const entries = useMemo(
+    () => rankActivityForYou(filtered, { selectedKey, followKey }, sortMode),
+    [filtered, selectedKey, followKey, sortMode],
+  );
 
-  if (entries.length === 0) {
+  if (filtered.length === 0) {
     return (
       <p className="p-4 font-mono text-xs text-ink-400">
         <span className="text-brand">&gt;</span> {mode === 'demo' && activity.length === 0 ? t('app.agents.demoLoading') : t('app.activity.empty')}
@@ -375,7 +384,30 @@ function ActivityTab({ mode, onPicked }: { mode: DataMode; onPicked?: () => void
   }
 
   return (
-    <ol className="divide-y divide-ink-800" aria-label={t('app.tabs.activity')}>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex gap-1 border-b border-ink-800 px-2 py-1.5" role="group" aria-label={t('app.activity.sortLabel')}>
+        <button
+          type="button"
+          onClick={() => setSortMode('foryou')}
+          className={cx(
+            'rounded px-2 py-1 font-mono text-[10px] tracking-wide uppercase',
+            sortMode === 'foryou' ? 'bg-brand/15 text-brand' : 'text-ink-400 hover:text-ink-200',
+          )}
+        >
+          {t('app.activity.forYou')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setSortMode('chrono')}
+          className={cx(
+            'rounded px-2 py-1 font-mono text-[10px] tracking-wide uppercase',
+            sortMode === 'chrono' ? 'bg-brand/15 text-brand' : 'text-ink-400 hover:text-ink-200',
+          )}
+        >
+          {t('app.activity.chrono')}
+        </button>
+      </div>
+    <ol className="min-h-0 flex-1 divide-y divide-ink-800 overflow-y-auto" aria-label={t('app.tabs.activity')}>
       {entries.map((e) => {
         const agent = agents[e.agentKey];
         const levelColor = {
@@ -422,5 +454,6 @@ function ActivityTab({ mode, onPicked }: { mode: DataMode; onPicked?: () => void
         );
       })}
     </ol>
+    </div>
   );
 }

@@ -82,3 +82,49 @@ export function activityMatches(entry: ActivityEntry, filters: Filters): boolean
   if (filters.session && entry.sessionId !== filters.session) return false;
   return true;
 }
+
+export type ActivitySortMode = 'chrono' | 'foryou';
+
+export interface ActivityRankContext {
+  selectedKey: string | null;
+  followKey: string | null;
+  now?: number;
+}
+
+/**
+ * "For You" ranking (swarm-style relevance feed): score by selected/followed agent,
+ * error/warning severity, and recency — then drop low-signal noise when the feed is large.
+ * Chronological order is preserved among equal scores.
+ */
+export function rankActivityForYou(
+  entries: ActivityEntry[],
+  ctx: ActivityRankContext,
+  mode: ActivitySortMode = 'foryou',
+): ActivityEntry[] {
+  if (mode === 'chrono' || entries.length <= 1) {
+    return [...entries].sort((a, b) => b.ts - a.ts);
+  }
+  const now = ctx.now ?? Date.now();
+  const scored = entries.map((e, index) => {
+    let score = 0;
+    if (ctx.selectedKey && e.agentKey === ctx.selectedKey) score += 50;
+    if (ctx.followKey && e.agentKey === ctx.followKey) score += 40;
+    if (e.level === 'error') score += 35;
+    if (e.level === 'warning') score += 20;
+    if (e.level === 'success') score += 8;
+    if (e.kind === 'permission.request' || e.kind === 'notification') score += 25;
+    if (e.kind === 'turn.error' || e.kind === 'tool.error') score += 15;
+    // Recency: up to +20 over the last 5 minutes
+    const ageMin = Math.max(0, (now - e.ts) / 60_000);
+    score += Math.max(0, 20 - ageMin * 4);
+    return { e, score, index };
+  });
+  scored.sort((a, b) => b.score - a.score || b.e.ts - a.e.ts || a.index - b.index);
+  // As the swarm grows, tighten the feed (drop bottom quartile when > 40 items)
+  if (scored.length > 40) {
+    const cutoff = scored[Math.floor(scored.length * 0.75)]?.score ?? 0;
+    const kept = scored.filter((s) => s.score >= cutoff);
+    return (kept.length ? kept : scored).map((s) => s.e);
+  }
+  return scored.map((s) => s.e);
+}

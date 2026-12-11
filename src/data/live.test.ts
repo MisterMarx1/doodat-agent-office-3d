@@ -49,7 +49,7 @@ function agent(key: string, over: Partial<AgentSnapshot> = {}): AgentSnapshot {
     sessionId: key.split(':')[1] ?? key,
     shortId: 'cc-' + key.slice(-8),
     name: 'Ada',
-    role: 'Claude Code',
+    role: 'Local agent',
     color: '#7FB8FF',
     deskIndex: 0,
     state: 'working',

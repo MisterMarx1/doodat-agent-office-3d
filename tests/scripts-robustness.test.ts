@@ -9,7 +9,6 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import type { ConfigEnv, UserConfig } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   REQUIRED_DEPENDENCIES,
@@ -291,9 +290,9 @@ describe('installed hook command in folders with spaces', () => {
   }, 30_000);
 });
 
-/* ----------------------------- Vite dev proxy ----------------------------- */
+/* ----------------------------- App (esbuild) proxy config ----------------------------- */
 
-describe('vite.config.ts dev proxy port', () => {
+describe('scripts/lib/app-config.mjs proxy port', () => {
   const saved = { home: process.env.AGENT_OFFICE_HOME, port: process.env.AGENT_OFFICE_PORT };
 
   afterEach(() => {
@@ -303,26 +302,17 @@ describe('vite.config.ts dev proxy port', () => {
     else process.env.AGENT_OFFICE_PORT = saved.port;
   });
 
-  async function resolveConfig(env: ConfigEnv): Promise<UserConfig> {
-    const mod = await import('../vite.config.ts');
-    const fn = mod.default as unknown as (e: ConfigEnv) => UserConfig;
-    return fn(env);
+  async function resolveConfig(command: 'serve' | 'build', mode: 'local' | 'pages' = 'local') {
+    const mod = await import('../scripts/lib/app-config.mjs');
+    return mod.resolveAppConfig(mode, { command });
   }
-
-  function proxyTargets(cfg: UserConfig) {
-    const proxy = cfg.server?.proxy as Record<string, string | { target: string }>;
-    const api = proxy['/api'];
-    const ws = proxy['/ws'];
-    return { api: typeof api === 'string' ? api : api.target, ws: typeof ws === 'string' ? ws : ws.target };
-  }
-
-  const dev: ConfigEnv = { command: 'serve', mode: 'development' };
 
   it('falls back to 4317 when no config exists (and does not create one)', async () => {
     const home = path.join(tmp, 'no config here');
     process.env.AGENT_OFFICE_HOME = home;
     delete process.env.AGENT_OFFICE_PORT;
-    expect(proxyTargets(await resolveConfig(dev))).toEqual({ api: 'http://127.0.0.1:4317', ws: 'ws://127.0.0.1:4317' });
+    const cfg = await resolveConfig('serve');
+    expect(cfg.proxy).toEqual({ api: 'http://127.0.0.1:4317', ws: 'ws://127.0.0.1:4317' });
     expect(fs.existsSync(home)).toBe(false);
   });
 
@@ -332,9 +322,9 @@ describe('vite.config.ts dev proxy port', () => {
     fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ version: 1, host: '127.0.0.1', port: 4555, token: TOKEN }));
     process.env.AGENT_OFFICE_HOME = home;
     delete process.env.AGENT_OFFICE_PORT;
-    expect(proxyTargets(await resolveConfig(dev))).toEqual({ api: 'http://127.0.0.1:4555', ws: 'ws://127.0.0.1:4555' });
+    expect((await resolveConfig('serve')).proxy).toEqual({ api: 'http://127.0.0.1:4555', ws: 'ws://127.0.0.1:4555' });
     process.env.AGENT_OFFICE_PORT = '4999';
-    expect(proxyTargets(await resolveConfig(dev)).api).toBe('http://127.0.0.1:4999');
+    expect((await resolveConfig('serve')).proxy.api).toBe('http://127.0.0.1:4999');
   });
 
   it('an invalid config.json falls back to 4317', async () => {
@@ -343,20 +333,20 @@ describe('vite.config.ts dev proxy port', () => {
     fs.writeFileSync(path.join(home, 'config.json'), '{ not json');
     process.env.AGENT_OFFICE_HOME = home;
     delete process.env.AGENT_OFFICE_PORT;
-    expect(proxyTargets(await resolveConfig(dev)).api).toBe('http://127.0.0.1:4317');
+    expect((await resolveConfig('serve')).proxy.api).toBe('http://127.0.0.1:4317');
   });
 
-  it('builds (local and pages) do not depend on the config', async () => {
+  it('builds (local and pages) do not depend on the live config port', async () => {
     const home = path.join(tmp, 'agent home');
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ version: 1, port: 4555, token: TOKEN }));
     process.env.AGENT_OFFICE_HOME = home;
-    const pages = await resolveConfig({ command: 'build', mode: 'pages' });
+    const pages = await resolveConfig('build', 'pages');
     expect(pages.base).toBe('/agent-office-3d/');
-    expect(pages.build?.outDir).toBe('dist-pages');
-    expect(proxyTargets(pages).api).toBe('http://127.0.0.1:4317');
-    const local = await resolveConfig({ command: 'build', mode: 'production' });
+    expect(pages.outDir).toBe('dist-pages');
+    expect(pages.proxy.api).toBe('http://127.0.0.1:4317');
+    const local = await resolveConfig('build', 'local');
     expect(local.base).toBe('/');
-    expect(local.build?.outDir).toBe('dist');
+    expect(local.outDir).toBe('dist');
   });
 });

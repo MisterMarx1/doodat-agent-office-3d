@@ -41,6 +41,7 @@ import {
 } from './core/security.ts';
 import { createStaticHandler } from './core/static.ts';
 import { createWsHub, rejectUpgrade } from './core/ws-hub.ts';
+import { LocalAgentRunner } from './local-agent/runner.ts';
 import { SERVER_NAME, SERVER_VERSION } from './version.ts';
 
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -75,6 +76,8 @@ export interface StartServerOptions {
   /** Engine tick interval in ms. Default 1000. */
   tickMs?: number;
   logger?: Logger;
+  /** Workspace for the live Ollama agent (default: <repo>/workspace). */
+  agentWorkspace?: string;
 }
 
 export interface RunningServer {
@@ -83,6 +86,7 @@ export interface RunningServer {
   url: string;
   close(): Promise<void>;
   engine: OfficeEngine;
+  localAgent: LocalAgentRunner;
 }
 
 /** <repo>/dist relative to this module (works from server/app.ts and from dist-server/server.mjs). */
@@ -152,6 +156,16 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   const logger = opts.logger ?? createLogger({ quiet: opts.quiet, verbose: opts.verbose });
   const token = opts.token;
   const engine = new OfficeEngine(opts.engineOptions);
+  const agentWorkspace =
+    opts.agentWorkspace ??
+    (process.env.AGENT_OFFICE_WORKSPACE
+      ? path.resolve(process.env.AGENT_OFFICE_WORKSPACE)
+      : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'workspace'));
+  const localAgent = new LocalAgentRunner(engine, agentWorkspace);
+  void localAgent.refreshDetect().then((d) => {
+    if (d.ok && d.model) logger.info(`Ollama ready · model ${d.model} @ ${d.baseUrl}`);
+    else logger.warn(`Ollama not ready: ${d.error ?? 'unknown'}`);
+  });
   const staticHandler = createStaticHandler(opts.staticDir === undefined ? defaultStaticDir() : opts.staticDir);
   const rate = opts.rateLimit ?? RATE_LIMIT;
   const limiter = new FixedWindowLimiter(rate.limit, rate.windowMs);
@@ -262,6 +276,54 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     if (pathname === '/api/state') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD' });
       sendJson(res, 200, engine.snapshot());
+      return;
+    }
+    if (pathname === '/api/local-agent/status') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD' });
+      sendJson(res, 200, await localAgent.status());
+      return;
+    }
+    if (pathname === '/api/local-agent/task') {
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'POST' });
+      if (!isJsonContentType(headerValue(req.headers['content-type']))) {
+        return sendError(res, 415, 'unsupported_media_type');
+      }
+      const body = await readBody(req, MAX_BODY_BYTES);
+      if (!body.ok) {
+        if (body.reason === 'too_large') sendError(res, 413, 'payload_too_large', { Connection: 'close' });
+        else res.destroy();
+        return;
+      }
+      let parsed: { task?: string; model?: string };
+      try {
+        parsed = JSON.parse(body.body.toString('utf8')) as { task?: string; model?: string };
+      } catch {
+        return sendError(res, 400, 'invalid_json');
+      }
+      const task = typeof parsed.task === 'string' ? parsed.task : '';
+      const model = typeof parsed.model === 'string' ? parsed.model : undefined;
+      try {
+        const enqueued = await localAgent.enqueueTask(task, { model });
+        // 202 immediately — agent loop continues in background (avoids 15s request timeout)
+        sendJson(res, 202, { accepted: true, ...enqueued });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        sendJson(res, 409, { accepted: false, error: msg });
+      }
+      return;
+    }
+    const taskMatch = /^\/api\/local-agent\/task\/([^/]+)$/.exec(pathname);
+    if (taskMatch) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD' });
+      let taskId: string;
+      try {
+        taskId = decodeURIComponent(taskMatch[1]);
+      } catch {
+        return sendError(res, 404, 'not_found');
+      }
+      const rec = localAgent.getTask(taskId);
+      if (!rec) return sendError(res, 404, 'not_found');
+      sendJson(res, 200, rec);
       return;
     }
     const m = /^\/api\/events\/([^/]+)$/.exec(pathname);
@@ -382,5 +444,5 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   };
 
   const url = `http://${urlHost(host)}:${boundPort}`;
-  return { port: boundPort, host, url, close, engine };
+  return { port: boundPort, host, url, close, engine, localAgent };
 }

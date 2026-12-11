@@ -1,0 +1,14 @@
+---
+description: React 19 + R3F / Three.js conventions for the 3D office
+globs: src/office/**/*.{tsx,ts},src/app/**/*.{tsx,ts}
+alwaysApply: false
+---
+
+# React + Three office
+
+- Keep frame work out of React render: simulation ticks belong in refs / rAF, not setState every frame.
+- Prefer `@react-three/fiber` + `@react-three/drei`; avoid raw WebGL unless extending the existing canvas.
+- Quality settings (`settings.quality`) must gate expensive effects (postprocessing, shadows, label density).
+- Agent visuals read from the zustand store (`agents`, selection, follow) — do not fetch in scene components.
+- Respect `prefers-reduced-motion` and `settings.animations`.
+- Follow root `DESIGN.md` for HUD chrome over the canvas.

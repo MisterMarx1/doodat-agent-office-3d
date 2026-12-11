@@ -1,0 +1,13 @@
+---
+description: Follow DESIGN.md for UI work in this repo
+globs: src/**/*.{tsx,ts,css},workspace/**/*.{tsx,ts,css,html}
+alwaysApply: false
+---
+
+# DESIGN.md
+
+When editing or generating UI in this project, read and follow root `DESIGN.md` (and `workspace/DESIGN.md` for the local Ollama agent).
+
+- Use existing ink / brand / state tokens — do not invent a second accent or light cream theme.
+- TaskIntake and HUD stay compact over the 3D canvas.
+- Prefer Space Grotesk + JetBrains Mono as already wired.

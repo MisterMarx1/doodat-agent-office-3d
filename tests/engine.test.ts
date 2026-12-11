@@ -39,7 +39,7 @@ describe('OfficeEngine — main agent lifecycle', () => {
     expect(a.projectName).toBe('demo-app');
     expect(a.projectPath).toBe('/work/demo-app');
     expect(a.shortId).toBe('cc-sess1');
-    expect(a.role).toBe('Claude Code');
+    expect(a.role).toBe('Local agent');
     expect(a.model).toBe('claude-x');
     expect(a.deskIndex).toBe(0);
     expect(AGENT_COLORS).toContain(a.color);

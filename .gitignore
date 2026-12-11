@@ -15,3 +15,7 @@ Thumbs.db
 events*.jsonl
 # Claude Code local settings
 .claude/settings.local.json
+# Local agent workspaces / e2e artifacts
+workspace/
+workspace-e2e/
+workspace-smoke/

@@ -1,0 +1,13 @@
+---
+description: TypeScript server / local-agent conventions
+globs: server/**/*.ts,shared/**/*.ts
+alwaysApply: false
+---
+
+# Server + shared
+
+- No framework: `node:http` + `ws`. Keep adapters pure (`normalize` → `NormalizedEvent`).
+- Never log prompts, file bodies, or tool arguments — privacy-safe `detail` only.
+- Local Ollama harness lives in `server/local-agent/*`; tools must stay sandboxed under `workspaceRoot`.
+- After `write_file`, keep post-write checks. Prefer 202 + poll for long agent loops.
+- LookAtMyQuant / lamq is a separate runtime (`runtimes/lookatmyquant.ts`) — do not pretend it is Ollama.

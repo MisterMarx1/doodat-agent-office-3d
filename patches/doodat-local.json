@@ -1,0 +1,335 @@
+{
+  "description": "Matthew's doodat-local UI customizations replayed after upstream merges.",
+  "replacements": [
+    {
+      "files": ["src/i18n/app.ts"],
+      "from": "Real events from your local Claude Code sessions",
+      "to": "Real events from your local agent sessions"
+    },
+    {
+      "files": ["src/i18n/app.ts"],
+      "from": "Start a Claude Code session in a project where hooks are installed. Agents appear here as soon as the first event arrives.",
+      "to": "Start a local agent session in a project where hooks are installed. Agents appear here as soon as the first event arrives."
+    },
+    {
+      "files": ["src/i18n/app.ts"],
+      "from": "Live mode shows real Claude Code events received by the local service. Start it from the project folder, then keep this tab open — it reconnects automatically.",
+      "to": "Live mode shows real agent events received by the local service. Start it from the project folder, then keep this tab open — it reconnects automatically."
+    },
+    {
+      "files": ["src/i18n/app.ts"],
+      "from": "Eventos reais das suas sessões locais do Claude Code",
+      "to": "Eventos reais das suas sessões locais de agentes"
+    },
+    {
+      "files": ["src/i18n/app.ts"],
+      "from": "Inicie uma sessão do Claude Code em um projeto com os hooks instalados. Os agentes aparecem aqui assim que o primeiro evento chegar.",
+      "to": "Inicie uma sessão de agente local em um projeto com os hooks instalados. Os agentes aparecem aqui assim que o primeiro evento chegar."
+    },
+    {
+      "files": ["src/i18n/app.ts"],
+      "from": "O modo ao vivo mostra eventos reais do Claude Code recebidos pelo serviço local. Inicie-o na pasta do projeto e mantenha esta aba aberta — a reconexão é automática.",
+      "to": "O modo ao vivo mostra eventos reais de agentes recebidos pelo serviço local. Inicie-o na pasta do projeto e mantenha esta aba aberta — a reconexão é automática."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.nav.claude': 'Claude Code'",
+      "to": "'landing.nav.claude': 'Agent hooks'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Agent Office 3D listens to Claude Code hooks on your own machine",
+      "to": "Agent Office 3D listens to local agent hooks on your own machine"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Example: Claude Code hook events and the office state they produce",
+      "to": "Example: agent hook events and the office state they produce"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "just like real Claude Code sessions in live mode.",
+      "to": "just like real agent sessions in live mode."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Driven by official Claude Code hook events",
+      "to": "Driven by official agent hook events"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Run Claude Code in several terminals and repositories.",
+      "to": "Run local agents in several terminals and repositories."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Data flow: Claude Code hooks, local service, WebSocket, 3D office",
+      "to": "Data flow: agent hooks, local service, WebSocket, 3D office"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.how.hooks.where': 'claude code'",
+      "to": "'landing.how.hooks.where': 'local agent'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.how.hooks.title': 'Claude Code hooks'",
+      "to": "'landing.how.hooks.title': 'Agent hooks'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.how.note.async.title': 'never blocks claude code'",
+      "to": "'landing.how.note.async.title': 'never blocks your agent'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "asks where to install the Claude Code hooks.",
+      "to": "asks where to install the agent hooks."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Stop it with Ctrl+C — Claude Code keeps working normally without it.",
+      "to": "Stop it with Ctrl+C — your agents keep working normally without it."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.install.session.title': 'Start a new Claude Code session'",
+      "to": "'landing.install.session.title': 'Start a new agent session'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Open a new Claude Code session in another terminal.",
+      "to": "Open a new agent session in another terminal."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Claude Code runs hooks through its own shell.",
+      "to": "Your agent runs hooks through its own shell."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.claude.kicker': 'claude code integration'",
+      "to": "'landing.claude.kicker': 'agent integration'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.claude.title': 'Built on official Claude Code hooks'",
+      "to": "'landing.claude.title': 'Built on official agent hooks'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "How Claude Code hook events map to character states",
+      "to": "How agent hook events map to character states"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "The hook needs node on the PATH of the shell Claude Code uses for hooks.",
+      "to": "The hook needs node on the PATH of the shell your agent uses for hooks."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Your Claude Code usage is billed by Anthropic as usual, exactly the same with or without Agent Office.",
+      "to": "Your agent usage is billed by your provider as usual, exactly the same with or without Agent Office."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.faq.performance.q': 'Will it slow down Claude Code?'",
+      "to": "'landing.faq.performance.q': 'Will it slow down my agents?'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "so Claude Code never waits for them.",
+      "to": "so your agents never wait for them."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Live mode shows your real Claude Code sessions through the local service.",
+      "to": "Live mode shows your real agent sessions through the local service."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Claude Code is supported today. The office is provider-agnostic: adapters for Codex, OpenCode, Gemini CLI and OpenClaw are on the roadmap, and contributions are welcome.",
+      "to": "Local agents are supported today. The office is provider-agnostic: adapters for Codex, OpenCode, Gemini CLI and OpenClaw are on the roadmap, and contributions are welcome."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.roadmap.lead': 'v0.1 focuses on doing Claude Code really well. The next steps open the office to more agents and more ways to look at their work.'",
+      "to": "'landing.roadmap.lead': 'v0.1 focuses on doing local agents really well. The next steps open the office to more agents and more ways to look at their work.'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.roadmap.item.claude': 'Claude Code adapter with subagents'",
+      "to": "'landing.roadmap.item.claude': 'Local agent adapter with subagents'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "It is not affiliated with, endorsed by or sponsored by Anthropic. “Claude” and “Claude Code” are trademarks of Anthropic, PBC. All other trademarks belong to their respective owners.",
+      "to": "It is not affiliated with, endorsed by or sponsored by any AI provider. All trademarks belong to their respective owners."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "O Agent Office 3D escuta os hooks do Claude Code na sua própria máquina",
+      "to": "O Agent Office 3D escuta os hooks de agentes locais na sua própria máquina"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Exemplo: eventos de hook do Claude Code e o estado que eles geram no escritório",
+      "to": "Exemplo: eventos de hook de agentes e o estado que eles geram no escritório"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "exatamente como sessões reais do Claude Code no modo ao vivo.",
+      "to": "exatamente como sessões reais de agentes no modo ao vivo."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Movido pelos eventos oficiais de hooks do Claude Code",
+      "to": "Movido pelos eventos oficiais de hooks de agentes"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Rode o Claude Code em vários terminais e repositórios.",
+      "to": "Rode agentes locais em vários terminais e repositórios."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Fluxo de dados: hooks do Claude Code, serviço local, WebSocket, escritório 3D",
+      "to": "Fluxo de dados: hooks de agentes, serviço local, WebSocket, escritório 3D"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.how.hooks.title': 'Hooks do Claude Code'",
+      "to": "'landing.how.hooks.title': 'Hooks de agentes'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.how.note.async.title': 'nunca trava o claude code'",
+      "to": "'landing.how.note.async.title': 'nunca trava o seu agente'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "pergunta onde instalar os hooks do Claude Code.",
+      "to": "pergunta onde instalar os hooks de agentes."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Pare com Ctrl+C — o Claude Code continua funcionando normalmente sem ele.",
+      "to": "Pare com Ctrl+C — seus agentes continuam funcionando normalmente sem ele."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.install.session.title': 'Abra uma nova sessão do Claude Code'",
+      "to": "'landing.install.session.title': 'Abra uma nova sessão de agente'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Abra uma nova sessão do Claude Code em outro terminal.",
+      "to": "Abra uma nova sessão de agente em outro terminal."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "O Claude Code executa os hooks no próprio shell.",
+      "to": "Seu agente executa os hooks no próprio shell."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.claude.kicker': 'integração com claude code'",
+      "to": "'landing.claude.kicker': 'integração com agentes'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.claude.title': 'Construído sobre os hooks oficiais do Claude Code'",
+      "to": "'landing.claude.title': 'Construído sobre os hooks oficiais de agentes'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Como os eventos de hook do Claude Code viram estados dos personagens",
+      "to": "Como os eventos de hook de agentes viram estados dos personagens"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "O hook precisa do node no PATH do shell que o Claude Code usa para hooks.",
+      "to": "O hook precisa do node no PATH do shell que o seu agente usa para hooks."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "O uso do Claude Code é cobrado pela Anthropic normalmente, exatamente igual com ou sem o Agent Office.",
+      "to": "O uso dos seus agentes é cobrado pelo provedor normalmente, exatamente igual com ou sem o Agent Office."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.faq.performance.q': 'Isso deixa o Claude Code mais lento?'",
+      "to": "'landing.faq.performance.q': 'Isso deixa meus agentes mais lentos?'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "então o Claude Code nunca espera por eles.",
+      "to": "então seus agentes nunca esperam por eles."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "O modo ao vivo mostra suas sessões reais do Claude Code através do serviço local.",
+      "to": "O modo ao vivo mostra suas sessões reais de agentes através do serviço local."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Hoje o Claude Code é suportado. O escritório não depende de provedor: adaptadores para Codex, OpenCode, Gemini CLI e OpenClaw estão no roadmap, e contribuições são bem-vindas.",
+      "to": "Hoje agentes locais são suportados. O escritório não depende de provedor: adaptadores para Codex, OpenCode, Gemini CLI e OpenClaw estão no roadmap, e contribuições são bem-vindas."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "A v0.1 foca em fazer o Claude Code funcionar muito bem. Os próximos passos abrem o escritório para mais agentes e mais formas de acompanhar o trabalho deles.",
+      "to": "A v0.1 foca em fazer agentes locais funcionarem muito bem. Os próximos passos abrem o escritório para mais agentes e mais formas de acompanhar o trabalho deles."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.roadmap.item.claude': 'Adaptador do Claude Code com subagentes'",
+      "to": "'landing.roadmap.item.claude': 'Adaptador de agentes locais com subagentes'"
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "Não é afiliado, endossado nem patrocinado pela Anthropic. “Claude” e “Claude Code” são marcas registradas da Anthropic, PBC. As demais marcas pertencem aos seus respectivos donos.",
+      "to": "Não é afiliado, endossado nem patrocinado por nenhum provedor de IA. Todas as marcas pertencem aos seus respectivos donos."
+    },
+    {
+      "files": ["src/i18n/landing.ts"],
+      "from": "'landing.nav.claude': 'Agent hooks',\n    'landing.nav.faq': 'Perguntas'",
+      "to": "'landing.nav.claude': 'Hooks de agentes',\n    'landing.nav.faq': 'Perguntas'"
+    },
+    {
+      "files": ["src/landing/Hero.tsx"],
+      "from": "<Tag tone=\"muted\">claude code</Tag>",
+      "to": "<Tag tone=\"muted\">local agents</Tag>"
+    },
+    {
+      "files": ["src/landing/Install.tsx"],
+      "from": "title={step.id === 'session' ? 'claude code' : 'doodat-agent-office-3d'}",
+      "to": "title={step.id === 'session' ? 'local agent' : 'doodat-agent-office-3d'}"
+    },
+    {
+      "files": ["src/landing/Install.tsx"],
+      "from": "<Requirement name=\"Claude Code\">",
+      "to": "<Requirement name=\"Local agent hooks\">"
+    },
+    {
+      "files": ["src/landing/Install.tsx"],
+      "from": "{ id: 'session', lines: ['# in any project folder, in another terminal', 'claude'] },",
+      "to": "{ id: 'session', lines: ['# in any project folder, in another terminal', '# start a local agent session'] },"
+    },
+    {
+      "files": ["shared/engine.ts"],
+      "from": "case 'claude-code':\n      return 'Claude Code';",
+      "to": "case 'claude-code':\n      return 'Local agent';"
+    }
+  ],
+  "topbarTransforms": [
+    {
+      "id": "remove-site-header-link",
+      "description": "Remove TopBar brand link back to the marketing site"
+    },
+    {
+      "id": "remove-demo-mode-toggle",
+      "description": "Remove Live/Demo Segmented control from TopBar (keep demo mode elsewhere)"
+    }
+  ]
+}

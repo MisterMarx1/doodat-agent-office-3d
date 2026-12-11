@@ -174,7 +174,7 @@ async function main() {
   try {
     const res = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(3000) });
     const body = await res.json();
-    if (!res.ok || body?.name !== 'agent-office-3d') throw new Error('unexpected response');
+    if (!res.ok || (body?.name !== 'doodat-agent-office-3d' && body?.name !== 'agent-office-3d')) throw new Error('unexpected response');
   } catch {
     console.error(`  The Agent Office 3D service is not reachable at ${base}.`);
     console.error('  Start it with "npm start" (or "npm run dev") and run this again.');

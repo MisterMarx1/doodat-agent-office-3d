@@ -39,8 +39,8 @@ claude --version
 2. **Clone and install**:
 
    ```powershell
-   git clone https://github.com/vitormenoli/agent-office-3d.git
-   cd agent-office-3d
+   git clone https://github.com/vitormenoli/agent-office-3d.git doodat-agent-office-3d
+   cd doodat-agent-office-3d
    npm install
    ```
 
@@ -94,8 +94,8 @@ Notes for Windows:
 2. Then:
 
    ```bash
-   git clone https://github.com/vitormenoli/agent-office-3d.git
-   cd agent-office-3d
+   git clone https://github.com/vitormenoli/agent-office-3d.git doodat-agent-office-3d
+   cd doodat-agent-office-3d
    npm install
    npm run setup
    npm start
@@ -171,7 +171,7 @@ All flags and the exact JSON that gets added are documented in
 ## Updating
 
 ```bash
-cd agent-office-3d
+cd doodat-agent-office-3d
 git pull
 npm install
 npm run setup -- --rebuild

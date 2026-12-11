@@ -4,7 +4,7 @@ import { useT } from '../i18n/index.ts';
 import { useOfficeStore, type DataMode, type Locale } from '../state/store.ts';
 import { isActive, secondsUntil } from './format.ts';
 import { useNow, useOutsideClick, useRestoreFocus } from './hooks.ts';
-import { IconArrowUpRight, IconClose, IconCollapse, IconExpand, IconSettings, IconSidebar, LogoMark } from './icons.tsx';
+import { IconArrowUpRight, IconClose, IconCollapse, IconExpand, IconSettings, IconSidebar } from './icons.tsx';
 import { SettingsPopover } from './SettingsPopover.tsx';
 import { cx, IconButton, Segmented } from './ui.tsx';
 
@@ -52,20 +52,6 @@ export function TopBar({ mode, sidebarOpen, onToggleSidebar, openMenu, setOpenMe
       >
         <IconSidebar />
       </IconButton>
-
-      <a
-        href="#/"
-        onClick={(e) => {
-          e.preventDefault();
-          goToLanding();
-        }}
-        className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1"
-        aria-label={t('app.backToSite')}
-        title={t('app.backToSite')}
-      >
-        <LogoMark />
-        <span className="hidden truncate font-semibold tracking-tight text-ink-100 md:inline">{t('brand.name')}</span>
-      </a>
 
       <ConnectionIndicator mode={mode} />
 

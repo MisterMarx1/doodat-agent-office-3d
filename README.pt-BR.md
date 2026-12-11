@@ -2,12 +2,13 @@
 
 <img src="public/favicon.svg" alt="Logo do Agent Office 3D" width="88" height="88" />
 
-# Agent Office 3D
+# Doodat Agent Office 3D
 
 **Your AI agents. Your virtual office.**
 
-Veja seus agentes de IA de programação trabalhando como personagens em um escritório 3D, em tempo
-real — movidos por eventos reais de hooks do Claude Code, inteiramente na sua máquina.
+Fork doodat (Matthew) do [Agent Office 3D](https://github.com/vitormenoli/agent-office-3d) de Vitor Menoli —
+veja seus agentes de IA de programação trabalhando como personagens em um escritório 3D, em tempo
+real, com suporte a harness Ollama/Qwen local e hooks do Claude Code, inteiramente na sua máquina.
 
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-77DD77.svg)](LICENSE)
 [![Node >= 20.19](https://img.shields.io/badge/node-%3E%3D20.19-77DD77?logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -75,8 +76,8 @@ demonstração só precisa de um navegador com WebGL). Rodar os testes (`npm tes
 exige **Node.js 22.22.2+ ou 24.15+**.
 
 ```bash
-git clone https://github.com/vitormenoli/agent-office-3d.git
-cd agent-office-3d
+git clone https://github.com/vitormenoli/agent-office-3d.git doodat-agent-office-3d
+cd doodat-agent-office-3d
 npm install
 npm run setup
 npm start

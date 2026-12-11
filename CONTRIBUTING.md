@@ -33,8 +33,8 @@ Requirements: Node.js 22.22.2+ or 24.15+ for development (the tests use vitest 5
 CI uses 22 and 24), Git. Running the app alone needs Node.js >= 20.19.
 
 ```bash
-git clone https://github.com/vitormenoli/agent-office-3d.git
-cd agent-office-3d
+git clone https://github.com/vitormenoli/agent-office-3d.git doodat-agent-office-3d
+cd doodat-agent-office-3d
 npm install
 npm run dev        # service (auto-restart) + Vite (hot reload) on http://127.0.0.1:5173
 ```

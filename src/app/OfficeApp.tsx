@@ -15,6 +15,7 @@ import { useFullscreen, useMediaQuery, useStaleLive } from './hooks.ts';
 import { IconArrowUpRight } from './icons.tsx';
 import { OfflineOverlay } from './OfflineOverlay.tsx';
 import { Sidebar } from './Sidebar.tsx';
+import { TaskIntake } from './TaskIntake.tsx';
 import { TopBar, type OpenMenu } from './TopBar.tsx';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts.ts';
 import { cx } from './ui.tsx';
@@ -116,6 +117,15 @@ export default function OfficeApp({ mode }: { mode: DataMode }) {
           )}
 
           {showOffline && <OfflineOverlay onDismiss={() => setOfflineDismissed(true)} />}
+
+          {mode === 'live' && !showOffline && (
+            <TaskIntake
+              className={cx(
+                hasSelection && 'max-sm:hidden',
+                // sit above camera controls on the left; leave room for detail sheet on phones
+              )}
+            />
+          )}
 
           <CameraControls
             className={cx(

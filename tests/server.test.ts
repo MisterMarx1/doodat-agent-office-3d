@@ -142,7 +142,7 @@ describe('GET /api/health and /api/state', () => {
     const res = await rawRequest(port, { path: '/api/health' });
     expect(res.status).toBe(200);
     const body = res.json<Record<string, unknown>>();
-    expect(body).toMatchObject({ ok: true, name: 'agent-office-3d', protocol: 1 });
+    expect(body).toMatchObject({ ok: true, name: 'doodat-agent-office-3d', protocol: 1 });
     expect(typeof body.version).toBe('string');
     expect(typeof body.uptimeMs).toBe('number');
     expect(typeof body.agents).toBe('number');

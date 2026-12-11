@@ -3,7 +3,7 @@ import type { AgentSnapshot, NormalizedEventKind } from '../../shared/protocol.t
 import { appMessages } from '../i18n/app.ts';
 import { commonMessages } from '../i18n/common.ts';
 import { activityText, formatAgo, formatClock, formatElapsed, labelFor, reasonLabel, secondsUntil, type Lookup, type TFn } from './format.ts';
-import { activityMatches, filterOptions, groupAgents } from './grouping.ts';
+import { activityMatches, filterOptions, groupAgents, rankActivityForYou } from './grouping.ts';
 import { shortcutFor } from './useKeyboardShortcuts.ts';
 
 type Locale = 'en' | 'pt-BR';
@@ -184,6 +184,34 @@ describe('grouping', () => {
     expect(activityMatches(e, { project: 'shop', session: null })).toBe(true);
     expect(activityMatches(e, { project: 'api', session: null })).toBe(false);
     expect(activityMatches(e, { project: null, session: 's2' })).toBe(false);
+  });
+
+  it('ranks For You activity above unrelated noise when an agent is selected', () => {
+    const now = 1_000_000;
+    const noise = {
+      id: 'n',
+      ts: now - 1_000,
+      agentKey: 'other',
+      agentName: 'Other',
+      sessionId: 'sx',
+      projectName: 'shop',
+      kind: 'tool.start' as const,
+      level: 'info' as const,
+      messageKey: 'activity.tool.start',
+    };
+    const mine = {
+      id: 'm',
+      ts: now - 60_000,
+      agentKey: 'c:s1',
+      agentName: 'Zed',
+      sessionId: 's1',
+      projectName: 'shop',
+      kind: 'turn.error' as const,
+      level: 'error' as const,
+      messageKey: 'activity.turn.error',
+    };
+    const ranked = rankActivityForYou([noise, mine], { selectedKey: 'c:s1', followKey: null, now }, 'foryou');
+    expect(ranked[0]?.id).toBe('m');
   });
 });
 

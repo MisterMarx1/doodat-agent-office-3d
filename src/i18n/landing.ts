@@ -19,7 +19,7 @@ export const landingMessages: Messages = {
     'landing.nav.features': 'Features',
     'landing.nav.how': 'How it works',
     'landing.nav.install': 'Install',
-    'landing.nav.claude': 'Claude Code',
+    'landing.nav.claude': 'Agent hooks',
     'landing.nav.faq': 'FAQ',
     'landing.nav.roadmap': 'Roadmap',
     'landing.nav.github': 'Agent Office 3D on GitHub',
@@ -29,13 +29,13 @@ export const landingMessages: Messages = {
     'landing.nav.language': 'Language',
 
     'landing.hero.description':
-      'Watch your AI coding agents work as characters in a 3D office, in real time. Agent Office 3D listens to Claude Code hooks on your own machine and turns every session, subagent and tool call into something you can see at a glance.',
+      'Watch your AI coding agents work as characters in a 3D office, in real time. Agent Office 3D listens to local agent hooks on your own machine and turns every session, subagent and tool call into something you can see at a glance.',
     'landing.hero.cta.demo': 'Try Live Demo',
     'landing.hero.cta.start': 'Get Started',
     'landing.hero.cta.github': 'View on GitHub',
     'landing.hero.trust': 'Open source · MIT · Local-first · No telemetry',
     'landing.hero.tagOss': 'open source',
-    'landing.hero.terminal.label': 'Example: Claude Code hook events and the office state they produce',
+    'landing.hero.terminal.label': 'Example: agent hook events and the office state they produce',
     'landing.hero.terminal.caption':
       'Illustration: SessionStart makes an agent available; prompts and tools make it work; permission requests make it wait; Stop marks it done.',
     'landing.hero.terminal.listening': 'agent office listening on',
@@ -47,7 +47,7 @@ export const landingMessages: Messages = {
     'landing.preview.noWebgl':
       'The 3D preview needs WebGL, which seems to be disabled or unavailable in this browser. Enable hardware acceleration and reload.',
     'landing.preview.caption':
-      'Everything in this window is simulated in your browser — no server, no network. Simulated agents start, work, wait for approval and finish, just like real Claude Code sessions in live mode.',
+      'Everything in this window is simulated in your browser — no server, no network. Simulated agents start, work, wait for approval and finish, just like real agent sessions in live mode.',
     'landing.preview.open': 'Open full demo',
     'landing.preview.failed': 'The 3D preview could not be loaded. Reload the page or open the full demo.',
     'landing.preview.reload': 'Reload page',
@@ -58,7 +58,7 @@ export const landingMessages: Messages = {
       'A terminal is great for one agent. When you run several sessions and subagents at once, a room full of characters tells you more in a second than ten scrolling logs.',
     'landing.features.realtime.title': 'Real-time from real hooks',
     'landing.features.realtime.body':
-      'Driven by official Claude Code hook events — sessions, prompts, tool calls, permission prompts, subagents — streamed over a local WebSocket.',
+      'Driven by official agent hook events — sessions, prompts, tool calls, permission prompts, subagents — streamed over a local WebSocket.',
     'landing.features.characters.title': 'A character per agent and subagent',
     'landing.features.characters.body':
       'Every session gets its own desk and color. Subagents join the office linked to their parent, with their task title, and leave when they finish.',
@@ -67,7 +67,7 @@ export const landingMessages: Messages = {
       'Available, working, waiting for you, done, error, disconnected and unknown. Errors only come from real failure events — silence is never shown as an error.',
     'landing.features.sessions.title': 'Many sessions, many projects',
     'landing.features.sessions.body':
-      'Run Claude Code in several terminals and repositories. Filter the office by project or session and see who needs your attention first.',
+      'Run local agents in several terminals and repositories. Filter the office by project or session and see who needs your attention first.',
     'landing.features.privacy.title': 'Private and local-first',
     'landing.features.privacy.body':
       'No telemetry, no cloud, no account. Prompts, commands, file contents and responses never leave the hook. The service listens on 127.0.0.1 only.',
@@ -87,9 +87,9 @@ export const landingMessages: Messages = {
     'landing.how.title': 'From a hook event to a character on screen — all on your machine',
     'landing.how.lead':
       'Four small pieces, no cloud in between. Each one does a single job and refuses anything it does not understand.',
-    'landing.how.diagramLabel': 'Data flow: Claude Code hooks, local service, WebSocket, 3D office',
-    'landing.how.hooks.where': 'claude code',
-    'landing.how.hooks.title': 'Claude Code hooks',
+    'landing.how.diagramLabel': 'Data flow: agent hooks, local service, WebSocket, 3D office',
+    'landing.how.hooks.where': 'local agent',
+    'landing.how.hooks.title': 'Agent hooks',
     'landing.how.hooks.body':
       'An async command hook runs on each lifecycle event, keeps only whitelisted fields and posts a tiny envelope with your local token.',
     'landing.how.service.where': 'node service',
@@ -110,7 +110,7 @@ export const landingMessages: Messages = {
     'landing.how.note.engine.title': 'one engine, two modes',
     'landing.how.note.engine.body':
       'The same state machine runs in the service (live mode) and in your browser (demo mode), so the demo behaves exactly like the real thing.',
-    'landing.how.note.async.title': 'never blocks claude code',
+    'landing.how.note.async.title': 'never blocks your agent',
     'landing.how.note.async.body':
       'Hooks are async, time out quickly, always exit with code 0 and stay silent. If the office is not running, nothing happens.',
     'landing.how.more': 'Components, security model and state machine in',
@@ -125,16 +125,16 @@ export const landingMessages: Messages = {
     'landing.install.clone.body': 'Clone the repository and install the dependencies.',
     'landing.install.setup.title': 'Run the guided setup',
     'landing.install.setup.body':
-      'Checks Node.js (>= 20.19), builds the app, creates ~/.agent-office-3d/config.json with a random local token and asks where to install the Claude Code hooks. Your settings file is backed up before anything changes.',
+      'Checks Node.js (>= 20.19), builds the app, creates ~/.agent-office-3d/config.json with a random local token and asks where to install the agent hooks. Your settings file is backed up before anything changes.',
     'landing.install.setup.scope.user': 'All projects — your user settings (~/.claude/settings.json).',
     'landing.install.setup.scope.project': 'One project — <project>/.claude/settings.local.json, just for you.',
     'landing.install.setup.scope.skip': 'Skip — install later with npm run hooks:install, or use demo mode only.',
     'landing.install.start.title': 'Start the office',
     'landing.install.start.body': 'Starts the local service on http://127.0.0.1:4317 (loopback only) and opens the office in your browser.',
-    'landing.install.start.note': 'Keep this terminal open while you work. Stop it with Ctrl+C — Claude Code keeps working normally without it.',
-    'landing.install.session.title': 'Start a new Claude Code session',
+    'landing.install.start.note': 'Keep this terminal open while you work. Stop it with Ctrl+C — your agents keep working normally without it.',
+    'landing.install.session.title': 'Start a new agent session',
     'landing.install.session.body':
-      'Open a new Claude Code session in another terminal. Sessions that were already running keep the hooks they loaded at startup, so restart them to see them in the office.',
+      'Open a new agent session in another terminal. Sessions that were already running keep the hooks they loaded at startup, so restart them to see them in the office.',
     'landing.install.req.title': 'Requirements',
     'landing.install.req.any': 'any recent version',
     'landing.install.req.liveOnly': 'live mode',
@@ -143,7 +143,7 @@ export const landingMessages: Messages = {
     'landing.install.win.shells': 'Works in PowerShell, Windows Terminal and Git Bash. Commands are identical in all of them.',
     'landing.install.win.policy': 'If PowerShell says "npm.ps1 cannot be loaded because running scripts is disabled", use npm.cmd instead, e.g.',
     'landing.install.win.node':
-      'Claude Code runs hooks through its own shell. If characters never appear, make sure node is on the PATH of that shell (node --version in Git Bash).',
+      'Your agent runs hooks through its own shell. If characters never appear, make sure node is on the PATH of that shell (node --version in Git Bash).',
     'landing.install.win.firewall':
       'The service listens on 127.0.0.1 only, so no firewall exception is needed. If Windows asks anyway, you can safely deny public network access.',
     'landing.install.more.title': 'Useful commands',
@@ -154,8 +154,8 @@ export const landingMessages: Messages = {
     'landing.install.cmd.simulate': 'Send clearly simulated events to a running service.',
     'landing.install.cmd.dev': 'Development mode with hot reload.',
 
-    'landing.claude.kicker': 'claude code integration',
-    'landing.claude.title': 'Built on official Claude Code hooks',
+    'landing.claude.kicker': 'agent integration',
+    'landing.claude.title': 'Built on official agent hooks',
     'landing.claude.lead':
       'No patching, no wrappers, no log scraping. Agent Office registers one async hook per lifecycle event and only reads what those events already expose.',
     'landing.claude.installed.title': 'What gets installed',
@@ -175,7 +175,7 @@ export const landingMessages: Messages = {
     'landing.claude.uninstall.body':
       'Removes only the hook entries that contain the Agent Office marker, backing up each file first. Add --purge-data to also delete ~/.agent-office-3d.',
     'landing.claude.map.title': 'Event → state mapping',
-    'landing.claude.map.caption': 'How Claude Code hook events map to character states',
+    'landing.claude.map.caption': 'How agent hook events map to character states',
     'landing.claude.map.event': 'Hook event',
     'landing.claude.map.state': 'State',
     'landing.claude.map.effect': 'What you see',
@@ -210,20 +210,20 @@ export const landingMessages: Messages = {
     'landing.claude.limits.ordering': 'Async hooks run in parallel, so near-simultaneous events can arrive slightly out of order.',
     'landing.claude.limits.titles': 'When several subagents of the same type start at once, two task titles can occasionally be swapped.',
     'landing.claude.limits.newSession': 'Hooks load when a session starts: install or uninstall affects new sessions only.',
-    'landing.claude.limits.node': 'The hook needs node on the PATH of the shell Claude Code uses for hooks.',
+    'landing.claude.limits.node': 'The hook needs node on the PATH of the shell your agent uses for hooks.',
     'landing.claude.docs': 'Read the full integration guide',
 
     'landing.faq.kicker': 'faq',
     'landing.faq.title': 'Questions, answered',
     'landing.faq.cost.q': 'Does it cost anything or use AI tokens?',
     'landing.faq.cost.a':
-      'No. Agent Office 3D is free and open source, and it never calls any AI model — it only reads hook events. Your Claude Code usage is billed by Anthropic as usual, exactly the same with or without Agent Office.',
+      'No. Agent Office 3D is free and open source, and it never calls any AI model — it only reads hook events. Your agent usage is billed by your provider as usual, exactly the same with or without Agent Office.',
     'landing.faq.privacy.q': 'Is my code or are my prompts sent anywhere?',
     'landing.faq.privacy.a':
       'No. The hook drops prompts, commands, tool arguments, file contents and responses before anything leaves the process, and the only destination is the service on 127.0.0.1. There is no telemetry, analytics or external request at runtime.',
-    'landing.faq.performance.q': 'Will it slow down Claude Code?',
+    'landing.faq.performance.q': 'Will it slow down my agents?',
     'landing.faq.performance.a':
-      'No. Hooks are registered as async, so Claude Code never waits for them. The hook has short timeouts, always exits with code 0 and prints nothing. If the office is not running, it simply does nothing.',
+      'No. Hooks are registered as async, so your agents never wait for them. The hook has short timeouts, always exits with code 0 and prints nothing. If the office is not running, it simply does nothing.',
     'landing.faq.windows.q': 'Does it work on Windows?',
     'landing.faq.windows.a':
       'Yes — Windows is a first-class target. It works with PowerShell and Git Bash as the hook shell, and also on macOS and Linux. The installer writes paths with forward slashes and quotes so the same command works in every shell.',
@@ -232,24 +232,24 @@ export const landingMessages: Messages = {
       'Unknown means “not enough information”, not “broken”. It appears when a working agent sends no events for 5 minutes — for example a long reasoning step, or a terminal closed without SessionEnd. The next event brings it back.',
     'landing.faq.demo.q': 'What is the difference between demo and live mode?',
     'landing.faq.demo.a':
-      'Live mode shows your real Claude Code sessions through the local service. Demo mode runs a simulator entirely in your browser and is always labeled “DEMO MODE — SIMULATED DATA”. The hosted website only offers demo mode.',
+      'Live mode shows your real agent sessions through the local service. Demo mode runs a simulator entirely in your browser and is always labeled “DEMO MODE — SIMULATED DATA”. The hosted website only offers demo mode.',
     'landing.faq.providers.q': 'Does it support Codex, Gemini CLI or other agents?',
     'landing.faq.providers.a':
-      'Claude Code is supported today. The office is provider-agnostic: adapters for Codex, OpenCode, Gemini CLI and OpenClaw are on the roadmap, and contributions are welcome.',
+      'Local agents are supported today. The office is provider-agnostic: adapters for Codex, OpenCode, Gemini CLI and OpenClaw are on the roadmap, and contributions are welcome.',
     'landing.faq.uninstall.q': 'How do I uninstall it?',
     'landing.faq.uninstall.a':
       'Run npm run uninstall. It removes only the Agent Office hook entries (backing up each settings file first) and the copied hook script; add --purge-data to also delete ~/.agent-office-3d. Then delete the cloned folder.',
 
     'landing.roadmap.kicker': 'roadmap',
     'landing.roadmap.title': 'Where the office goes next',
-    'landing.roadmap.lead': 'v0.1 focuses on doing Claude Code really well. The next steps open the office to more agents and more ways to look at their work.',
+    'landing.roadmap.lead': 'v0.1 focuses on doing local agents really well. The next steps open the office to more agents and more ways to look at their work.',
     'landing.roadmap.now.tag': 'v0.1 · now',
     'landing.roadmap.now.title': 'Available today',
     'landing.roadmap.next.tag': 'next',
     'landing.roadmap.next.title': 'More agents',
     'landing.roadmap.later.tag': 'later',
     'landing.roadmap.later.title': 'More office',
-    'landing.roadmap.item.claude': 'Claude Code adapter with subagents',
+    'landing.roadmap.item.claude': 'Local agent adapter with subagents',
     'landing.roadmap.item.office': 'Isometric 3D office with 10 desks and a lounge',
     'landing.roadmap.item.states': 'Seven honest agent states',
     'landing.roadmap.item.demo': 'In-browser demo mode',
@@ -288,7 +288,7 @@ export const landingMessages: Messages = {
     'landing.footer.mit': 'Released under the MIT License.',
     'landing.footer.pagesBuild': 'Hosted demo build — no backend, simulated data only.',
     'landing.footer.disclaimer':
-      'Agent Office 3D is an independent open source project. It is not affiliated with, endorsed by or sponsored by Anthropic. “Claude” and “Claude Code” are trademarks of Anthropic, PBC. All other trademarks belong to their respective owners.',
+      'Agent Office 3D is an independent open source project. It is not affiliated with, endorsed by or sponsored by any AI provider. All trademarks belong to their respective owners.',
   },
 
   'pt-BR': {
@@ -305,7 +305,7 @@ export const landingMessages: Messages = {
     'landing.nav.features': 'Recursos',
     'landing.nav.how': 'Como funciona',
     'landing.nav.install': 'Instalação',
-    'landing.nav.claude': 'Claude Code',
+    'landing.nav.claude': 'Hooks de agentes',
     'landing.nav.faq': 'Perguntas',
     'landing.nav.roadmap': 'Roadmap',
     'landing.nav.github': 'Agent Office 3D no GitHub',
@@ -315,13 +315,13 @@ export const landingMessages: Messages = {
     'landing.nav.language': 'Idioma',
 
     'landing.hero.description':
-      'Veja seus agentes de IA de programação trabalhando como personagens em um escritório 3D, em tempo real. O Agent Office 3D escuta os hooks do Claude Code na sua própria máquina e transforma cada sessão, subagente e chamada de ferramenta em algo que você entende com um olhar.',
+      'Veja seus agentes de IA de programação trabalhando como personagens em um escritório 3D, em tempo real. O Agent Office 3D escuta os hooks de agentes locais na sua própria máquina e transforma cada sessão, subagente e chamada de ferramenta em algo que você entende com um olhar.',
     'landing.hero.cta.demo': 'Experimentar a demo',
     'landing.hero.cta.start': 'Começar',
     'landing.hero.cta.github': 'Ver no GitHub',
     'landing.hero.trust': 'Código aberto · MIT · Local-first · Sem telemetria',
     'landing.hero.tagOss': 'código aberto',
-    'landing.hero.terminal.label': 'Exemplo: eventos de hook do Claude Code e o estado que eles geram no escritório',
+    'landing.hero.terminal.label': 'Exemplo: eventos de hook de agentes e o estado que eles geram no escritório',
     'landing.hero.terminal.caption':
       'Ilustração: SessionStart deixa o agente disponível; prompts e ferramentas o colocam para trabalhar; pedidos de permissão o deixam aguardando; Stop marca como finalizado.',
     'landing.hero.terminal.listening': 'agent office ouvindo em',
@@ -333,7 +333,7 @@ export const landingMessages: Messages = {
     'landing.preview.noWebgl':
       'A prévia 3D precisa de WebGL, que parece estar desativado ou indisponível neste navegador. Ative a aceleração por hardware e recarregue a página.',
     'landing.preview.caption':
-      'Tudo nesta janela é simulado no seu navegador — sem servidor, sem rede. Agentes simulados começam, trabalham, aguardam aprovação e terminam, exatamente como sessões reais do Claude Code no modo ao vivo.',
+      'Tudo nesta janela é simulado no seu navegador — sem servidor, sem rede. Agentes simulados começam, trabalham, aguardam aprovação e terminam, exatamente como sessões reais de agentes no modo ao vivo.',
     'landing.preview.open': 'Abrir demo completa',
     'landing.preview.failed': 'Não foi possível carregar a prévia 3D. Recarregue a página ou abra a demo completa.',
     'landing.preview.reload': 'Recarregar página',
@@ -344,7 +344,7 @@ export const landingMessages: Messages = {
       'O terminal funciona bem para um agente. Quando você roda várias sessões e subagentes ao mesmo tempo, uma sala cheia de personagens diz mais em um segundo do que dez logs rolando.',
     'landing.features.realtime.title': 'Tempo real a partir de hooks reais',
     'landing.features.realtime.body':
-      'Movido pelos eventos oficiais de hooks do Claude Code — sessões, prompts, ferramentas, pedidos de permissão, subagentes — transmitidos por um WebSocket local.',
+      'Movido pelos eventos oficiais de hooks de agentes — sessões, prompts, ferramentas, pedidos de permissão, subagentes — transmitidos por um WebSocket local.',
     'landing.features.characters.title': 'Um personagem por agente e subagente',
     'landing.features.characters.body':
       'Cada sessão ganha sua mesa e sua cor. Subagentes entram no escritório ligados ao agente principal, com o título da tarefa, e vão embora quando terminam.',
@@ -353,7 +353,7 @@ export const landingMessages: Messages = {
       'Disponível, trabalhando, aguardando você, finalizado, erro, desconectado e desconhecido. Erros só vêm de eventos reais de falha — silêncio nunca vira erro.',
     'landing.features.sessions.title': 'Várias sessões, vários projetos',
     'landing.features.sessions.body':
-      'Rode o Claude Code em vários terminais e repositórios. Filtre o escritório por projeto ou sessão e veja quem precisa da sua atenção primeiro.',
+      'Rode agentes locais em vários terminais e repositórios. Filtre o escritório por projeto ou sessão e veja quem precisa da sua atenção primeiro.',
     'landing.features.privacy.title': 'Privado e local-first',
     'landing.features.privacy.body':
       'Sem telemetria, sem nuvem, sem conta. Prompts, comandos, conteúdo de arquivos e respostas nunca saem do hook. O serviço escuta apenas em 127.0.0.1.',
@@ -372,9 +372,9 @@ export const landingMessages: Messages = {
     'landing.how.kicker': 'como funciona',
     'landing.how.title': 'De um evento de hook a um personagem na tela — tudo na sua máquina',
     'landing.how.lead': 'Quatro peças pequenas, sem nuvem no meio. Cada uma faz um único trabalho e recusa o que não entende.',
-    'landing.how.diagramLabel': 'Fluxo de dados: hooks do Claude Code, serviço local, WebSocket, escritório 3D',
-    'landing.how.hooks.where': 'claude code',
-    'landing.how.hooks.title': 'Hooks do Claude Code',
+    'landing.how.diagramLabel': 'Fluxo de dados: hooks de agentes, serviço local, WebSocket, escritório 3D',
+    'landing.how.hooks.where': 'agente local',
+    'landing.how.hooks.title': 'Hooks de agentes',
     'landing.how.hooks.body':
       'Um hook de comando assíncrono roda a cada evento do ciclo de vida, mantém só campos permitidos e envia um envelope mínimo com o seu token local.',
     'landing.how.service.where': 'serviço node',
@@ -395,7 +395,7 @@ export const landingMessages: Messages = {
     'landing.how.note.engine.title': 'um motor, dois modos',
     'landing.how.note.engine.body':
       'A mesma máquina de estados roda no serviço (modo ao vivo) e no navegador (modo demonstração), então a demo se comporta exatamente como o uso real.',
-    'landing.how.note.async.title': 'nunca trava o claude code',
+    'landing.how.note.async.title': 'nunca trava o seu agente',
     'landing.how.note.async.body':
       'Os hooks são assíncronos, têm timeout curto, sempre saem com código 0 e ficam em silêncio. Se o escritório não estiver rodando, nada acontece.',
     'landing.how.more': 'Componentes, modelo de segurança e máquina de estados em',
@@ -410,16 +410,16 @@ export const landingMessages: Messages = {
     'landing.install.clone.body': 'Clone o repositório e instale as dependências.',
     'landing.install.setup.title': 'Rode o setup guiado',
     'landing.install.setup.body':
-      'Verifica o Node.js (>= 20.19), compila o app, cria ~/.agent-office-3d/config.json com um token local aleatório e pergunta onde instalar os hooks do Claude Code. O arquivo de configurações é copiado em backup antes de qualquer mudança.',
+      'Verifica o Node.js (>= 20.19), compila o app, cria ~/.agent-office-3d/config.json com um token local aleatório e pergunta onde instalar os hooks de agentes. O arquivo de configurações é copiado em backup antes de qualquer mudança.',
     'landing.install.setup.scope.user': 'Todos os projetos — suas configurações de usuário (~/.claude/settings.json).',
     'landing.install.setup.scope.project': 'Um projeto — <projeto>/.claude/settings.local.json, só para você.',
     'landing.install.setup.scope.skip': 'Pular — instale depois com npm run hooks:install, ou use apenas o modo demonstração.',
     'landing.install.start.title': 'Inicie o escritório',
     'landing.install.start.body': 'Inicia o serviço local em http://127.0.0.1:4317 (somente loopback) e abre o escritório no navegador.',
-    'landing.install.start.note': 'Deixe este terminal aberto enquanto trabalha. Pare com Ctrl+C — o Claude Code continua funcionando normalmente sem ele.',
-    'landing.install.session.title': 'Abra uma nova sessão do Claude Code',
+    'landing.install.start.note': 'Deixe este terminal aberto enquanto trabalha. Pare com Ctrl+C — seus agentes continuam funcionando normalmente sem ele.',
+    'landing.install.session.title': 'Abra uma nova sessão de agente',
     'landing.install.session.body':
-      'Abra uma nova sessão do Claude Code em outro terminal. Sessões que já estavam abertas mantêm os hooks carregados ao iniciar; reinicie-as para vê-las no escritório.',
+      'Abra uma nova sessão de agente em outro terminal. Sessões que já estavam abertas mantêm os hooks carregados ao iniciar; reinicie-as para vê-las no escritório.',
     'landing.install.req.title': 'Requisitos',
     'landing.install.req.any': 'qualquer versão recente',
     'landing.install.req.liveOnly': 'modo ao vivo',
@@ -429,7 +429,7 @@ export const landingMessages: Messages = {
     'landing.install.win.policy':
       'Se o PowerShell disser "npm.ps1 cannot be loaded because running scripts is disabled", use npm.cmd no lugar, por exemplo',
     'landing.install.win.node':
-      'O Claude Code executa os hooks no próprio shell. Se os personagens nunca aparecerem, confira se o node está no PATH desse shell (node --version no Git Bash).',
+      'Seu agente executa os hooks no próprio shell. Se os personagens nunca aparecerem, confira se o node está no PATH desse shell (node --version no Git Bash).',
     'landing.install.win.firewall':
       'O serviço escuta apenas em 127.0.0.1, então nenhuma exceção de firewall é necessária. Se o Windows perguntar mesmo assim, pode negar o acesso a redes públicas.',
     'landing.install.more.title': 'Comandos úteis',
@@ -440,8 +440,8 @@ export const landingMessages: Messages = {
     'landing.install.cmd.simulate': 'Envia eventos claramente simulados para um serviço em execução.',
     'landing.install.cmd.dev': 'Modo de desenvolvimento com hot reload.',
 
-    'landing.claude.kicker': 'integração com claude code',
-    'landing.claude.title': 'Construído sobre os hooks oficiais do Claude Code',
+    'landing.claude.kicker': 'integração com agentes',
+    'landing.claude.title': 'Construído sobre os hooks oficiais de agentes',
     'landing.claude.lead':
       'Sem patches, sem wrappers, sem ler logs. O Agent Office registra um hook assíncrono por evento do ciclo de vida e só lê o que esses eventos já expõem.',
     'landing.claude.installed.title': 'O que é instalado',
@@ -461,7 +461,7 @@ export const landingMessages: Messages = {
     'landing.claude.uninstall.body':
       'Remove apenas as entradas de hook que contêm a marca do Agent Office, fazendo backup de cada arquivo antes. Adicione --purge-data para apagar também ~/.agent-office-3d.',
     'landing.claude.map.title': 'Evento → estado',
-    'landing.claude.map.caption': 'Como os eventos de hook do Claude Code viram estados dos personagens',
+    'landing.claude.map.caption': 'Como os eventos de hook de agentes viram estados dos personagens',
     'landing.claude.map.event': 'Evento de hook',
     'landing.claude.map.state': 'Estado',
     'landing.claude.map.effect': 'O que você vê',
@@ -496,20 +496,20 @@ export const landingMessages: Messages = {
     'landing.claude.limits.ordering': 'Hooks assíncronos rodam em paralelo, então eventos quase simultâneos podem chegar um pouco fora de ordem.',
     'landing.claude.limits.titles': 'Quando vários subagentes do mesmo tipo começam juntos, dois títulos de tarefa podem ocasionalmente se trocar.',
     'landing.claude.limits.newSession': 'Os hooks são carregados quando a sessão começa: instalar ou desinstalar só afeta sessões novas.',
-    'landing.claude.limits.node': 'O hook precisa do node no PATH do shell que o Claude Code usa para hooks.',
+    'landing.claude.limits.node': 'O hook precisa do node no PATH do shell que o seu agente usa para hooks.',
     'landing.claude.docs': 'Ler o guia completo de integração',
 
     'landing.faq.kicker': 'perguntas frequentes',
     'landing.faq.title': 'Perguntas respondidas',
     'landing.faq.cost.q': 'Custa alguma coisa ou consome tokens de IA?',
     'landing.faq.cost.a':
-      'Não. O Agent Office 3D é gratuito e de código aberto, e nunca chama nenhum modelo de IA — ele só lê eventos de hooks. O uso do Claude Code é cobrado pela Anthropic normalmente, exatamente igual com ou sem o Agent Office.',
+      'Não. O Agent Office 3D é gratuito e de código aberto, e nunca chama nenhum modelo de IA — ele só lê eventos de hooks. O uso dos seus agentes é cobrado pelo provedor normalmente, exatamente igual com ou sem o Agent Office.',
     'landing.faq.privacy.q': 'Meu código ou meus prompts são enviados para algum lugar?',
     'landing.faq.privacy.a':
       'Não. O hook descarta prompts, comandos, argumentos de ferramentas, conteúdo de arquivos e respostas antes de qualquer coisa sair do processo, e o único destino é o serviço em 127.0.0.1. Não há telemetria, analytics nem requisições externas em tempo de execução.',
-    'landing.faq.performance.q': 'Isso deixa o Claude Code mais lento?',
+    'landing.faq.performance.q': 'Isso deixa meus agentes mais lentos?',
     'landing.faq.performance.a':
-      'Não. Os hooks são registrados como assíncronos, então o Claude Code nunca espera por eles. O hook tem timeouts curtos, sempre sai com código 0 e não imprime nada. Se o escritório não estiver rodando, ele simplesmente não faz nada.',
+      'Não. Os hooks são registrados como assíncronos, então seus agentes nunca esperam por eles. O hook tem timeouts curtos, sempre sai com código 0 e não imprime nada. Se o escritório não estiver rodando, ele simplesmente não faz nada.',
     'landing.faq.windows.q': 'Funciona no Windows?',
     'landing.faq.windows.a':
       'Sim — o Windows é prioridade. Funciona com PowerShell e Git Bash como shell dos hooks, e também no macOS e Linux. O instalador grava caminhos com barras normais e aspas, para que o mesmo comando funcione em qualquer shell.',
@@ -518,10 +518,10 @@ export const landingMessages: Messages = {
       'Desconhecido significa “informação insuficiente”, não “quebrado”. Aparece quando um agente trabalhando fica 5 minutos sem enviar eventos — por exemplo, um raciocínio longo ou um terminal fechado sem SessionEnd. O próximo evento traz o estado de volta.',
     'landing.faq.demo.q': 'Qual a diferença entre o modo demonstração e o ao vivo?',
     'landing.faq.demo.a':
-      'O modo ao vivo mostra suas sessões reais do Claude Code através do serviço local. O modo demonstração roda um simulador inteiramente no navegador e sempre exibe “MODO DEMONSTRAÇÃO — DADOS SIMULADOS”. O site hospedado oferece apenas o modo demonstração.',
+      'O modo ao vivo mostra suas sessões reais de agentes através do serviço local. O modo demonstração roda um simulador inteiramente no navegador e sempre exibe “MODO DEMONSTRAÇÃO — DADOS SIMULADOS”. O site hospedado oferece apenas o modo demonstração.',
     'landing.faq.providers.q': 'Funciona com Codex, Gemini CLI ou outros agentes?',
     'landing.faq.providers.a':
-      'Hoje o Claude Code é suportado. O escritório não depende de provedor: adaptadores para Codex, OpenCode, Gemini CLI e OpenClaw estão no roadmap, e contribuições são bem-vindas.',
+      'Hoje agentes locais são suportados. O escritório não depende de provedor: adaptadores para Codex, OpenCode, Gemini CLI e OpenClaw estão no roadmap, e contribuições são bem-vindas.',
     'landing.faq.uninstall.q': 'Como desinstalo?',
     'landing.faq.uninstall.a':
       'Rode npm run uninstall. Ele remove apenas as entradas de hook do Agent Office (fazendo backup de cada arquivo de configurações antes) e o script de hook copiado; adicione --purge-data para apagar também ~/.agent-office-3d. Depois, apague a pasta clonada.',
@@ -529,14 +529,14 @@ export const landingMessages: Messages = {
     'landing.roadmap.kicker': 'roadmap',
     'landing.roadmap.title': 'Os próximos passos do escritório',
     'landing.roadmap.lead':
-      'A v0.1 foca em fazer o Claude Code funcionar muito bem. Os próximos passos abrem o escritório para mais agentes e mais formas de acompanhar o trabalho deles.',
+      'A v0.1 foca em fazer agentes locais funcionarem muito bem. Os próximos passos abrem o escritório para mais agentes e mais formas de acompanhar o trabalho deles.',
     'landing.roadmap.now.tag': 'v0.1 · agora',
     'landing.roadmap.now.title': 'Disponível hoje',
     'landing.roadmap.next.tag': 'em seguida',
     'landing.roadmap.next.title': 'Mais agentes',
     'landing.roadmap.later.tag': 'depois',
     'landing.roadmap.later.title': 'Mais escritório',
-    'landing.roadmap.item.claude': 'Adaptador do Claude Code com subagentes',
+    'landing.roadmap.item.claude': 'Adaptador de agentes locais com subagentes',
     'landing.roadmap.item.office': 'Escritório 3D isométrico com 10 mesas e área de descanso',
     'landing.roadmap.item.states': 'Sete estados honestos de agente',
     'landing.roadmap.item.demo': 'Modo demonstração no navegador',
@@ -575,6 +575,6 @@ export const landingMessages: Messages = {
     'landing.footer.mit': 'Distribuído sob a Licença MIT.',
     'landing.footer.pagesBuild': 'Versão hospedada de demonstração — sem backend, apenas dados simulados.',
     'landing.footer.disclaimer':
-      'O Agent Office 3D é um projeto independente de código aberto. Não é afiliado, endossado nem patrocinado pela Anthropic. “Claude” e “Claude Code” são marcas registradas da Anthropic, PBC. As demais marcas pertencem aos seus respectivos donos.',
+      'O Agent Office 3D é um projeto independente de código aberto. Não é afiliado, endossado nem patrocinado por nenhum provedor de IA. Todas as marcas pertencem aos seus respectivos donos.',
   },
 };
