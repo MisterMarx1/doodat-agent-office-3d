@@ -61,6 +61,13 @@ export interface CameraCommand {
   nonce: number;
 }
 
+export interface SpeechBubble {
+  face: string;
+  text: string;
+  color: string;
+  until: number;
+}
+
 export interface OfficeStore {
   connection: ConnectionInfo;
   agents: Record<string, AgentSnapshot>;
@@ -71,6 +78,12 @@ export interface OfficeStore {
   filters: Filters;
   settings: Settings;
   cameraCommand: CameraCommand | null;
+  /** Locked agent sandbox path (null = none / doodat mode). Drives chalkboard subtitle. */
+  workspacePath: string | null;
+  /** `doodat` = live LED TV; `repo` = chalkboard. */
+  workMode: 'repo' | 'doodat';
+  /** Ephemeral 3D speech bubbles keyed by agent.key. */
+  speechByKey: Record<string, SpeechBubble>;
 
   // data source actions
   setConnection: (patch: Partial<ConnectionInfo>) => void;
@@ -79,6 +92,9 @@ export interface OfficeStore {
   removeAgent: (key: string) => void;
   pushActivity: (entry: ActivityEntry) => void;
   clearAll: () => void;
+  setWorkspacePath: (path: string | null) => void;
+  setWorkMode: (mode: 'repo' | 'doodat') => void;
+  pushSpeech: (agentKey: string, bubble: Omit<SpeechBubble, 'until'> & { ttlMs?: number }) => void;
 
   // UI actions
   select: (key: string | null) => void;
@@ -171,6 +187,9 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
   filters: { project: null, session: null },
   settings: typeof window === 'undefined' ? DEFAULT_SETTINGS : loadSettings(),
   cameraCommand: null,
+  workspacePath: null,
+  workMode: 'repo',
+  speechByKey: {},
 
   setConnection: (patch) => set((s) => ({ connection: { ...s.connection, ...patch } })),
 
@@ -219,6 +238,30 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
       followKey: null,
       hoveredKey: null,
       filters: { project: null, session: null },
+      speechByKey: {},
+    }),
+
+  setWorkspacePath: (path) =>
+    set((s) => {
+      const next = path?.trim() ? path.trim() : null;
+      return s.workspacePath === next ? s : { workspacePath: next };
+    }),
+  setWorkMode: (mode) => set((s) => (s.workMode === mode ? s : { workMode: mode })),
+
+  pushSpeech: (agentKey, bubble) =>
+    set((s) => {
+      const text = bubble.text.slice(0, 160);
+      const until = Date.now() + (bubble.ttlMs ?? 8_000);
+      const prev = s.speechByKey[agentKey];
+      if (prev && prev.face === bubble.face && prev.text === text && prev.color === bubble.color && prev.until >= until - 500) {
+        return s;
+      }
+      return {
+        speechByKey: {
+          ...s.speechByKey,
+          [agentKey]: { face: bubble.face, text, color: bubble.color, until },
+        },
+      };
     }),
 
   select: (key) => set({ selectedKey: key }),

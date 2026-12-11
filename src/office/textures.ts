@@ -450,10 +450,14 @@ export function glyphTexture(glyph: string): THREE.CanvasTexture {
 
 /* ------------------------------- Wall decor ------------------------------- */
 
-/** "Agent Office 3D" logo panel: brand green on a dark panel. */
-export function logoTexture(): THREE.CanvasTexture {
+/**
+ * "Agent Office 3D" logo panel: green+white header banner stays fixed;
+ * lower line shows the active workspace path (or a no-workspace hint).
+ */
+export function logoTexture(workspacePath?: string | null): THREE.CanvasTexture {
+  const subtitle = formatLogoSubtitle(workspacePath);
   return canvasTexture(
-    'logo',
+    `logo:${subtitle}`,
     1280,
     392,
     (ctx, w, h) => {
@@ -464,7 +468,7 @@ export function logoTexture(): THREE.CanvasTexture {
       ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(119,221,119,0.35)';
       ctx.stroke();
-      // prompt glyph
+      // prompt glyph + green/white header (unchanged brand banner)
       ctx.textBaseline = 'middle';
       ctx.font = `700 128px ${MONO}`;
       ctx.fillStyle = BRAND;
@@ -475,15 +479,28 @@ export function logoTexture(): THREE.CanvasTexture {
       const tw = ctx.measureText('Agent Office').width;
       ctx.fillStyle = '#e7eae7';
       ctx.fillText(' 3D', 180 + tw, h / 2 - 34);
-      ctx.font = `500 40px ${MONO}`;
+      ctx.font = `500 36px ${MONO}`;
       ctx.fillStyle = '#9aa29a';
-      ctx.fillText('your ai agents · your virtual office', 184, h / 2 + 82);
+      ctx.fillText(fitLogoLine(ctx, subtitle, w - 220), 184, h / 2 + 82);
       // blinking-cursor block (static)
       ctx.fillStyle = BRAND;
       ctx.fillRect(w - 140, h / 2 + 64, 42, 40);
     },
     { text: true },
   );
+}
+
+export function formatLogoSubtitle(workspacePath?: string | null): string {
+  const p = workspacePath?.trim();
+  if (!p) return 'no workspace · set via chat';
+  return p.replace(/\\/g, '/');
+}
+
+function fitLogoLine(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let t = text;
+  while (t.length > 8 && ctx.measureText(`…${t}`).width > maxWidth) t = t.slice(1);
+  return `…${t}`;
 }
 
 export function posterTexture(variant: number): THREE.CanvasTexture {

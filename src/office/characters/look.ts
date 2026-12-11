@@ -29,7 +29,7 @@ const SHOES = ['#1d201e', '#f2f1ec', '#5f3f2b', '#2b2f2c'];
 const ACCESSORIES: Accessory[] = ['headset', 'none', 'glasses', 'headset', 'none', 'glasses', 'none'];
 
 export function lookFor(key: string): Look {
-  // Matthew's CEO avatar — distinctive, stable look (not random each seed).
+  // Stable looks for leadership + C-suite (readable in the office).
   if (key.includes('pool-ceo')) {
     return {
       skin: '#eab894',
@@ -41,6 +41,36 @@ export function lookFor(key: string): Look {
       accessory: 'glasses',
       height: 1.02,
     };
+  }
+  if (key.includes('pool-cos')) {
+    return {
+      skin: '#f6d3b3',
+      hair: 'bun',
+      hairColor: '#4a2f20',
+      hatColor: '#5f7d64',
+      pants: '#3a3f3b',
+      shoes: '#1d201e',
+      accessory: 'headset',
+      height: 1.0,
+    };
+  }
+  if (key.includes('pool-cfo')) {
+    return { skin: '#d39a6f', hair: 'cap', hairColor: '#2b2220', hatColor: '#3b403c', pants: '#2f3a4a', shoes: '#1d201e', accessory: 'glasses', height: 0.99 };
+  }
+  if (key.includes('pool-coo')) {
+    return { skin: '#eab894', hair: 'short', hairColor: '#1f1f2e', hatColor: '#4e7f78', pants: '#283238', shoes: '#5f3f2b', accessory: 'headset', height: 1.01 };
+  }
+  if (key.includes('pool-cto')) {
+    return { skin: '#c58a63', hair: 'beanie', hairColor: '#2b2220', hatColor: '#4e7f78', pants: '#3d4a5c', shoes: '#1d201e', accessory: 'none', height: 1.0 };
+  }
+  if (key.includes('pool-cio')) {
+    return { skin: '#f3c9a5', hair: 'long', hairColor: '#7a4a2a', hatColor: '#dba744', pants: '#5a4b3c', shoes: '#f2f1ec', accessory: 'glasses', height: 0.98 };
+  }
+  if (key.includes('pool-cmo')) {
+    return { skin: '#eab894', hair: 'curly', hairColor: '#c2563f', hatColor: '#c7714d', pants: '#4a3f35', shoes: '#2b2f2c', accessory: 'none', height: 1.0 };
+  }
+  if (key.includes('pool-chro')) {
+    return { skin: '#b07650', hair: 'short', hairColor: '#9ea3a8', hatColor: '#5f7d64', pants: '#3a3f3b', shoes: '#1d201e', accessory: 'headset', height: 0.99 };
   }
   const rng = mulberry32(hashString(key) ^ 0x9e3779b9);
   const pick = <T>(arr: readonly T[]) => arr[Math.floor(rng() * arr.length)];

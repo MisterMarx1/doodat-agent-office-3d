@@ -1,19 +1,27 @@
 /**
- * Wall-mounted textured decor: the "Agent Office 3D" logo panel, posters, the meeting room TV
- * and a wall clock showing the real local time.
+ * Wall-mounted textured decor: chalkboard logo (repo mode) or doodat LED TV,
+ * posters, meeting-room TV, and a wall clock.
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { useOfficeStore } from '../../state/store.ts';
 import { LEFT_WALL, PLACES } from '../layout.ts';
 import { PALETTE } from '../materials.ts';
 import { clockFaceTexture, logoTexture, posterTexture, tvTexture } from '../textures.ts';
+import { DoodatLedTv } from './DoodatLedTv.tsx';
 import { POSTERS } from './zones.ts';
 
 export function WallDecor({ glow }: { glow: number }) {
+  const workspacePath = useOfficeStore((s) => s.workspacePath);
+  const workMode = useOfficeStore((s) => s.workMode);
+  const doodat = workMode === 'doodat';
+  const logoMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+
   const mats = useMemo(() => {
-    const logo = new THREE.MeshBasicMaterial({ map: logoTexture(), toneMapped: false, transparent: true });
+    const logo = new THREE.MeshBasicMaterial({ map: logoTexture(workspacePath), toneMapped: false, transparent: true });
     logo.color.setScalar(glow > 1 ? 1.55 : 1);
+    logoMatRef.current = logo;
     const tv = new THREE.MeshBasicMaterial({ map: tvTexture(), toneMapped: false });
     tv.color.setScalar(glow > 1 ? 1.25 : 1);
     const posters = POSTERS.map((p) => new THREE.MeshStandardMaterial({ map: posterTexture(p.variant), roughness: 0.75 }));
@@ -21,10 +29,21 @@ export function WallDecor({ glow }: { glow: number }) {
     const hand = new THREE.MeshStandardMaterial({ color: PALETTE.graphite, roughness: 0.5 });
     const second = new THREE.MeshStandardMaterial({ color: PALETTE.terracotta, roughness: 0.5 });
     return { logo, tv, posters, face, hand, second };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [glow]);
+
+  useEffect(() => {
+    if (doodat) return;
+    const mat = logoMatRef.current ?? mats.logo;
+    const prev = mat.map;
+    mat.map = logoTexture(workspacePath);
+    mat.needsUpdate = true;
+    if (prev && prev !== mat.map) prev.dispose();
+  }, [workspacePath, mats.logo, doodat]);
 
   useEffect(
     () => () => {
+      mats.logo.map?.dispose();
       mats.logo.dispose();
       mats.tv.dispose();
       mats.posters.forEach((m) => m.dispose());
@@ -47,7 +66,6 @@ export function WallDecor({ glow }: { glow: number }) {
     lastSec.current = s;
     const m = now.getMinutes() + s / 60;
     const h = (now.getHours() % 12) + m / 60;
-    // The clock faces +x; hands rotate around the x axis (clockwise as seen from the room).
     if (hourRef.current) hourRef.current.rotation.x = -(h / 12) * Math.PI * 2;
     if (minRef.current) minRef.current.rotation.x = -(m / 60) * Math.PI * 2;
     if (secRef.current) secRef.current.rotation.x = -(s / 60) * Math.PI * 2;
@@ -59,9 +77,13 @@ export function WallDecor({ glow }: { glow: number }) {
 
   return (
     <group name="wall-decor">
-      <mesh position={[lg.x, lg.y, -9 + 0.052]} material={mats.logo}>
-        <planeGeometry args={[lg.w, lg.w * (392 / 1280)]} />
-      </mesh>
+      {doodat ? (
+        <DoodatLedTv />
+      ) : (
+        <mesh position={[lg.x, lg.y, -9 + 0.052]} material={mats.logo}>
+          <planeGeometry args={[lg.w, lg.w * (392 / 1280)]} />
+        </mesh>
+      )}
       {POSTERS.map((p, i) =>
         p.wall === 'back' ? (
           <mesh key={i} position={[p.u, p.y, -9 + 0.032]} material={mats.posters[i]} receiveShadow>

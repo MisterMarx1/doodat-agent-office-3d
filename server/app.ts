@@ -76,8 +76,12 @@ export interface StartServerOptions {
   /** Engine tick interval in ms. Default 1000. */
   tickMs?: number;
   logger?: Logger;
-  /** Workspace for the live Ollama agent (default: <repo>/workspace). */
-  agentWorkspace?: string;
+  /**
+   * Optional fallback sandbox for the live Ollama agent.
+   * Default is none (null). Prefer locking a path via office chat (Chief of Staff);
+   * AGENT_OFFICE_WORKSPACE / this option seed the initial lock when set.
+   */
+  agentWorkspace?: string | null;
 }
 
 export interface RunningServer {
@@ -92,6 +96,18 @@ export interface RunningServer {
 /** <repo>/dist relative to this module (works from server/app.ts and from dist-server/server.mjs). */
 export function defaultStaticDir(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+}
+
+/**
+ * Initial workspace lock: startServer option → AGENT_OFFICE_WORKSPACE → none.
+ * No default folder; Chief of Staff can lock a path later from plain office chat.
+ */
+export function resolveInitialWorkspace(option?: string | null): string | null {
+  const fromOpt = typeof option === 'string' ? option.trim() : '';
+  if (fromOpt) return path.resolve(fromOpt);
+  const fromEnv = process.env.AGENT_OFFICE_WORKSPACE?.trim();
+  if (fromEnv) return path.resolve(fromEnv);
+  return null;
 }
 
 type ErrorCode =
@@ -156,11 +172,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   const logger = opts.logger ?? createLogger({ quiet: opts.quiet, verbose: opts.verbose });
   const token = opts.token;
   const engine = new OfficeEngine(opts.engineOptions);
-  const agentWorkspace =
-    opts.agentWorkspace ??
-    (process.env.AGENT_OFFICE_WORKSPACE
-      ? path.resolve(process.env.AGENT_OFFICE_WORKSPACE)
-      : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'workspace'));
+  const agentWorkspace = resolveInitialWorkspace(opts.agentWorkspace);
   const localAgent = new LocalAgentRunner(engine, agentWorkspace);
   void localAgent.refreshDetect().then((d) => {
     if (d.ok && d.model) logger.info(`Ollama ready · model ${d.model} @ ${d.baseUrl}`);
@@ -281,6 +293,39 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     if (pathname === '/api/local-agent/status') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD' });
       sendJson(res, 200, await localAgent.status());
+      return;
+    }
+    if (pathname === '/api/local-agent/chat') {
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        sendJson(res, 200, {
+          channel: 'office',
+          workspace: localAgent.getWorkspace(),
+          workMode: localAgent.getWorkMode(),
+          messages: localAgent.chat.list(100),
+        });
+        return;
+      }
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD, POST' });
+      if (!isJsonContentType(headerValue(req.headers['content-type']))) {
+        return sendError(res, 415, 'unsupported_media_type');
+      }
+      const body = await readBody(req, MAX_BODY_BYTES);
+      if (!body.ok) {
+        if (body.reason === 'too_large') sendError(res, 413, 'payload_too_large', { Connection: 'close' });
+        else res.destroy();
+        return;
+      }
+      let parsed: { text?: string; model?: string; forceTask?: boolean };
+      try {
+        parsed = JSON.parse(body.body.toString('utf8')) as { text?: string; model?: string; forceTask?: boolean };
+      } catch {
+        return sendError(res, 400, 'invalid_json');
+      }
+      const text = typeof parsed.text === 'string' ? parsed.text : '';
+      const model = typeof parsed.model === 'string' ? parsed.model : undefined;
+      const forceTask = Boolean(parsed.forceTask);
+      const result = await localAgent.chat.postUser(text, { model, forceTask });
+      sendJson(res, result.ok ? 200 : 429, result);
       return;
     }
     if (pathname === '/api/local-agent/task') {

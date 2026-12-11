@@ -68,15 +68,9 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 
 ### Phase 1 — persistent pool + reuse (implemented)
 
-- Fixed crew in `server/local-agent/pool.ts` — **primary labels are role titles**:
-  - **CEO** — Matthew · sets direction (`pool-ceo`) — user avatar; not acquired for specialty work
-  - **Coder** — writes and edits files (`pool-coder`)
-  - **Watcher** — monitors workspace and events (`pool-watcher`)
-  - **Reviewer** — checks output and validates (`pool-reviewer`)
-- When Matthew enqueues a task, the CEO character flashes directing (`prompt.submit` / Direct tool) while a specialist runs the loop.
+- Fixed crew in `server/local-agent/pool.ts` — **primary labels are role titles** (see Phase 2b for full org chart).
 - Each member has a **stable `id` used as `sessionId`**, so `OfficeEngine` key `ollama:<id>` reuses the same 3D character. Stale pre-pool Ollama sessions are purged on seed.
-- Task intake → `inferSpecialty(task)` → `pool.acquire(specialty)` prefers an **idle** matching agent, else any idle.
-- One Ollama loop still runs per task; the runner rejects enqueue when **no idle** member exists (no unbounded spawn).
+- One Ollama loop still runs per task; the runner rejects enqueue when **no idle** eligible member exists (no unbounded spawn).
 - On completion the member returns to **idle** and stays in the scene (`done` → `available` via engine tick). No despawn-on-finish.
 
 ### Phase 2 — sub-agent spawning (implemented)
@@ -88,6 +82,35 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 - Parent stays on `delegate_task` while the child loop runs; child summary is fed back into the parent’s messages.
 - Engine treats `delegate_task` like Claude Code `Agent`/`Task` for pending-subagent linking (`shared/engine.ts`).
 - 3D: pool peers reuse existing desks; ephemeral helpers use existing smaller subagent figures.
+
+### Phase 2b — office chat, workspace lock, CoS hierarchy (implemented)
+
+**Org chart (one-way):**
+
+- **Founder & CEO** (`pool-ceo`) — Matthew’s avatar; never acquired for specialty work.
+- **Chief of Staff** (`pool-cos`) — only recipient of Matthew’s chat; triages workspace / work / banter; may self-handle or delegate.
+- **C-suite under CoS** (same capability tier as CoS; **never** receive Matthew directly — `fromCos` required):
+  - **CFO** — workspace / resources
+  - **COO** — operations / dispatch
+  - **CTO** — technical execution
+  - **CIO** — info / memory
+  - **CMO** — communication / chat quality
+  - **CHRO** — wellbeing / side-chat guard
+- **Hands-on specialists:** Coder · Watcher · Reviewer (still routed by CoS for file/ops work).
+
+**Workspace:** default is **none**. `AGENT_OFFICE_WORKSPACE` / `startServer({ agentWorkspace })` seed a fallback lock. CoS infers set/clear from **plain chat** (no slash syntax). Locked path applies to all agents until changed. Chalkboard lower line shows the active path (green+white header stays).
+
+**Doodat mode:** CoS infers `doodat.ai` / “doodat mode” from plain chat → live-site work. Chalkboard hides; animated LED TV shows https://doodat.ai. Workspace path does not apply until back to local-repo mode.
+
+**Job descriptions:** `agents/<id>/JOB.md` generated at workspace start from pool + tools + hierarchy (`job-description.ts`) — not hand-written; regenerated when sources change.
+
+**Co-company channel** (`server/local-agent/office-chat.ts` + `src/app/OfficeChat.tsx`):
+
+- Single shipped channel id `office`; every message has `tags` (`task` | `banter` | …) so we can split later without a rewrite.
+- Matthew → CoS only. Workers never post raw; CoS **quality-gates** drafts, requests fixes on fail, and on pass relays **as the worker** in the channel.
+- UI absorbs former TaskIntake: model pick, crew chips, progress, run-after-typing, Ollama badge; panel can collapse to a bar (persisted in `localStorage`).
+
+**OSS patterns (not vendored):** chief-of-staff-mcp triage, sage-team dispatcher, WoW chat addon UX (Glassy/iChat).
 
 ### Phase 3 — harness memory + task board + channel-ready seams (in progress)
 

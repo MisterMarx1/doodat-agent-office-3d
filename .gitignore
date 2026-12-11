@@ -19,3 +19,5 @@ events*.jsonl
 workspace/
 workspace-e2e/
 workspace-smoke/
+.doodat-scratch/
+# Generated per-agent JOB.md / MEMORY.md live under workspace/agents/ (already ignored)

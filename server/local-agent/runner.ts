@@ -1,11 +1,14 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { OfficeEngine } from '../../shared/engine.ts';
 import { runDelegateTask } from './delegate.ts';
 import { detectOllama, type OllamaDetectResult } from './detect.ts';
 import { runAgentLoop, type AgentLoopResult } from './loop.ts';
-import { AgentPool, inferSpecialty, type PoolAgent } from './pool.ts';
+import { OfficeChat } from './office-chat.ts';
+import { AgentPool, inferSpecialty, isCsuiteSpecialty, type PoolAgent } from './pool.ts';
 import { detectLookAtMyQuant, type LamqDetectResult } from './runtimes/lookatmyquant.ts';
 import { ensureWorkspace } from './tools.ts';
+import type { WorkMode } from './work-mode.ts';
 
 export type TaskPhase = 'queued' | 'running' | 'done' | 'error';
 
@@ -36,11 +39,14 @@ export interface LocalAgentStatus {
   ollama: OllamaDetectResult;
   /** True when every pool member is busy (no idle specialist left). */
   busy: boolean;
-  workspace: string;
+  /** Active sandbox root, or null when none locked / in doodat mode. */
+  workspace: string | null;
+  /** `doodat` = live https://doodat.ai (LED TV); `repo` = local folder (chalkboard). */
+  workMode: WorkMode;
   activeTaskId: string | null;
   last?: TaskRecord;
   tasks: Record<string, TaskRecord>;
-  /** Persistent CrewAI-style specialists (Coder / Watcher / Reviewer). */
+  /** Persistent CrewAI-style specialists (Founder & CEO / CoS / Coder / …). */
   pool: PoolAgent[];
   /** LookAtMyQuant / lamq is a separate runtime — not selectable until a dedicated adapter exists. */
   runtimes: {
@@ -50,8 +56,12 @@ export interface LocalAgentStatus {
 }
 
 export class LocalAgentRunner {
-  readonly workspaceRoot: string;
+  /** Locked sandbox for all agents; null = none (default until CoS / env / option sets one). */
+  private workspaceRoot: string | null;
+  /** Live-site vs local-repo mode (CoS flips from plain chat). */
+  private workMode: WorkMode = 'repo';
   private readonly pool = new AgentPool();
+  readonly chat: OfficeChat;
   private detectCache: OllamaDetectResult | null = null;
   private lamqCache: LamqDetectResult | null = null;
   private activeTaskId: string | null = null;
@@ -61,9 +71,37 @@ export class LocalAgentRunner {
 
   constructor(
     private readonly engine: OfficeEngine,
-    workspaceRoot: string,
+    /** Fallback default from env / startServer — usually null. */
+    initialWorkspace: string | null = null,
   ) {
-    this.workspaceRoot = path.resolve(workspaceRoot);
+    this.workspaceRoot = initialWorkspace?.trim() ? path.resolve(initialWorkspace.trim()) : null;
+    this.chat = new OfficeChat(this.pool, {
+      enqueueTask: (task, opts) => this.enqueueTask(task, opts),
+      setWorkspace: (p) => this.setWorkspace(p),
+      getWorkspace: () => this.getWorkspace(),
+      setWorkMode: (m) => this.setWorkMode(m),
+      getWorkMode: () => this.getWorkMode(),
+    });
+  }
+
+  getWorkspace(): string | null {
+    return this.workMode === 'doodat' ? null : this.workspaceRoot;
+  }
+
+  getWorkMode(): WorkMode {
+    return this.workMode;
+  }
+
+  setWorkMode(mode: WorkMode): WorkMode {
+    this.workMode = mode;
+    return this.workMode;
+  }
+
+  /** Lock (or clear) the shared workspace; entering a path also leaves doodat mode. */
+  setWorkspace(next: string | null): string | null {
+    this.workspaceRoot = next?.trim() ? path.resolve(next.trim()) : null;
+    if (this.workspaceRoot) this.workMode = 'repo';
+    return this.workspaceRoot;
   }
 
   async refreshDetect(): Promise<OllamaDetectResult> {
@@ -79,7 +117,8 @@ export class LocalAgentRunner {
     return {
       ollama,
       busy: !this.pool.hasIdle(),
-      workspace: this.workspaceRoot,
+      workspace: this.getWorkspace(),
+      workMode: this.workMode,
       activeTaskId: this.activeTaskId,
       last: this.last,
       tasks: Object.fromEntries(this.tasks),
@@ -109,11 +148,14 @@ export class LocalAgentRunner {
    */
   async enqueueTask(
     task: string,
-    opts: { model?: string; specialty?: string } = {},
+    opts: { model?: string; specialty?: string; fromCos?: boolean } = {},
   ): Promise<{ id: string; model: string; baseUrl: string; agentId: string; agentName: string }> {
     const trimmed = task.trim();
     if (!trimmed) throw new Error('empty task');
-    if (!this.pool.hasIdle()) throw new Error('all pool agents are busy');
+    if (this.workMode === 'repo' && !this.workspaceRoot) {
+      throw new Error('no workspace locked — tell the Chief of Staff which folder, or set AGENT_OFFICE_WORKSPACE');
+    }
+    if (!this.pool.hasIdle({ fromCos: Boolean(opts.fromCos) })) throw new Error('all pool agents are busy');
 
     const det = await this.refreshDetect();
     if (!det.ok || !det.baseUrl) {
@@ -134,7 +176,13 @@ export class LocalAgentRunner {
     const preferred = opts.specialty
       ? (opts.specialty as ReturnType<typeof inferSpecialty>)
       : inferSpecialty(trimmed);
-    const agent = this.pool.acquire(preferred, id);
+
+    // One-way hierarchy: C-suite only when Chief of Staff delegates (`fromCos`).
+    if (isCsuiteSpecialty(preferred) && !opts.fromCos) {
+      throw new Error('C-suite only accepts work from the Chief of Staff');
+    }
+
+    const agent = this.pool.acquire(preferred, id, { fromCos: Boolean(opts.fromCos) });
     if (!agent) throw new Error('all pool agents are busy');
 
     const record: TaskRecord = {
@@ -172,17 +220,24 @@ export class LocalAgentRunner {
       ? `[local-agent] ${stamp} ${rec.id} ${event} · ${detail}`
       : `[local-agent] ${stamp} ${rec.id} ${event}`;
     console.log(line);
+    if (rec.agentId && rec.agentName) {
+      this.chat.noteProgress(rec.agentName, rec.agentId, event, detail);
+    }
   }
 
   /**
-   * Ensure every pool member (incl. CEO) is in the office.
+   * Ensure every pool member (incl. Founder & CEO / CoS) is in the office.
    * Also drops stale pre-pool Ollama sessions (e.g. old task-* Nyx duplicates).
    */
   private seedPoolPresence(): void {
+    // Fixed DEFAULT_CREW — once seeded, skip per-status-poll removeWhere/ingest work.
+    if (this.presenceSeeded) return;
     const keep = this.pool.sessionIds();
     this.engine.removeWhere(
       (a) => a.provider === 'ollama' && a.kind === 'main' && !keep.has(a.sessionId),
     );
+    const projectPath = this.workspaceRoot ?? '';
+    const projectName = this.workspaceRoot ? 'workspace' : 'none';
     for (const m of this.pool.list()) {
       const key = `ollama:${m.id}`;
       if (this.engine.getAgent(key)) continue;
@@ -191,8 +246,8 @@ export class LocalAgentRunner {
         kind: 'session.start',
         ts: Date.now(),
         sessionId: m.id,
-        projectPath: this.workspaceRoot,
-        projectName: 'workspace',
+        projectPath,
+        projectName,
         agentName: m.name,
         agentRole: m.roleLabel,
         detail: `pool seed · ${m.specialty}`,
@@ -202,7 +257,7 @@ export class LocalAgentRunner {
     this.presenceSeeded = true;
   }
 
-  /** Matthew's direction shows on the CEO character while a specialist runs the work. */
+  /** Matthew's direction shows on the Founder & CEO character while a specialist runs the work. */
   private ceoDirect(task: string, phase: 'start' | 'done' | 'error'): void {
     const ceo = this.pool.ceo();
     if (!ceo) return;
@@ -210,8 +265,8 @@ export class LocalAgentRunner {
       provider: 'ollama' as const,
       ts: Date.now(),
       sessionId: ceo.id,
-      projectPath: this.workspaceRoot,
-      projectName: 'workspace',
+      projectPath: this.workspaceRoot ?? '',
+      projectName: this.workspaceRoot ? 'workspace' : 'none',
       agentName: ceo.name,
       agentRole: ceo.roleLabel,
     };
@@ -265,19 +320,34 @@ export class LocalAgentRunner {
   ): Promise<void> {
     const rec = this.tasks.get(id);
     if (!rec) return;
+    const doodat = this.workMode === 'doodat';
+    const workspaceRoot = doodat
+      ? path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.doodat-scratch')
+      : this.workspaceRoot;
+    if (!workspaceRoot) {
+      rec.phase = 'error';
+      rec.error = 'no workspace locked';
+      rec.finishedAt = Date.now();
+      this.last = rec;
+      this.pool.release(agent.id, false);
+      this.ceoDirect(task, 'error');
+      if (this.activeTaskId === id) this.activeTaskId = null;
+      return;
+    }
     rec.phase = 'running';
-    this.appendProgress(rec, 'running', `agent=${agent.name} session=${agent.id}`);
+    this.appendProgress(rec, 'running', `agent=${agent.name} session=${agent.id} mode=${this.workMode}`);
     try {
-      await ensureWorkspace(this.workspaceRoot);
+      await ensureWorkspace(workspaceRoot);
       const result = await runAgentLoop(this.engine, task, {
         baseUrl,
         model,
-        workspaceRoot: this.workspaceRoot,
-        projectName: 'workspace',
+        workspaceRoot,
+        projectName: doodat ? 'doodat.ai' : 'workspace',
         agentName: agent.name,
         agentRole: agent.roleLabel,
         sessionId: agent.id,
         depth: 0,
+        workMode: this.workMode,
         onProgress: (event, detail) => this.appendProgress(rec, event, detail),
         onDelegate: (args) =>
           runDelegateTask(
@@ -289,8 +359,8 @@ export class LocalAgentRunner {
               parentName: agent.name,
               baseUrl,
               model,
-              workspaceRoot: this.workspaceRoot,
-              projectName: 'workspace',
+              workspaceRoot,
+              projectName: doodat ? 'doodat.ai' : 'workspace',
               onProgress: (event, detail) => this.appendProgress(rec, event, detail),
             },
             args,

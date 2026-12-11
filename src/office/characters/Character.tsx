@@ -16,6 +16,7 @@ import { approach, clamp } from '../util/random.ts';
 import { AgentLabel } from './AgentLabel.tsx';
 import { Confetti } from './Confetti.tsx';
 import type { AgentSim } from './crowd.ts';
+import { SpeechBubble } from './SpeechBubble.tsx';
 import { ARM_LEN, charGeo, HEAD_OFFSET, HEAD_R, HIP_Y, LEG_X, NECK_Y, SHOULDER_X, SHOULDER_Y } from './geometry.ts';
 import { lookFor, type Look } from './look.ts';
 
@@ -682,6 +683,7 @@ export const Character = memo(function Character({ sim, agent, showLabels, shado
       </group>
       <Confetti sim={sim} height={1.5 * baseScale} />
       {showLabels && <AgentLabel agent={agent} sim={sim} selected={selected} hovered={hovered} y={2.0 * baseScale + 0.04} />}
+      <SpeechBubble agentKey={agent.key} sim={sim} y={2.35 * baseScale} />
     </group>
   );
 });

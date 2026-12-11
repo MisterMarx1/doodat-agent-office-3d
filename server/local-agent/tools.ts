@@ -156,11 +156,18 @@ export async function ensureWorkspace(workspaceRoot: string): Promise<void> {
   } catch {
     await fs.writeFile(
       readme,
-      '# Agent workspace\n\nFiles created by the local Ollama agent land here.\nUI work should follow DESIGN.md when present.\nSee MEMORY.md (crew memory) and TASKS.md (kanban).\n',
+      '# Agent workspace\n\nFiles created by the local Ollama agent land here.\nUI work should follow DESIGN.md when present.\nSee MEMORY.md (crew memory), agents/<id>/JOB.md (generated), and TASKS.md (kanban).\n',
       'utf8',
     );
   }
   await ensureTaskBoard(workspaceRoot);
+  // Regenerate dynamic job descriptions from live pool + tools (no hand-written personas).
+  try {
+    const { writeAllJobDescriptions } = await import('./job-description.ts');
+    await writeAllJobDescriptions(workspaceRoot);
+  } catch {
+    /* non-fatal */
+  }
   // Seed DESIGN.md from the repo root when the workspace copy is missing.
   const designDest = path.join(workspaceRoot, 'DESIGN.md');
   try {

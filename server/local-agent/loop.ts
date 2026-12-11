@@ -6,10 +6,12 @@
  */
 import type { OfficeEngine } from '../../shared/engine.ts';
 import type { NormalizedEvent } from '../../shared/protocol.ts';
+import { readJobDescription } from './job-description.ts';
 import { appendAgentMemory, loadAgentMemory } from './memory.ts';
 import { ollamaInferenceOptions } from './ollama-options.ts';
 import { upsertTaskCard } from './tasks-board.ts';
 import { readDesignMd, runTool, toolDefsForDepth } from './tools.ts';
+import type { WorkMode } from './work-mode.ts';
 
 export interface AgentLoopOptions {
   baseUrl: string;
@@ -28,6 +30,8 @@ export interface AgentLoopOptions {
   depth?: number;
   /** Skip session.start (pool already seeded / subagent already started). */
   skipSessionStart?: boolean;
+  /** `doodat` = live site work; `repo` = local sandbox. */
+  workMode?: WorkMode;
   onEvent?: (ev: NormalizedEvent) => void;
   /** Progress sink for server logs + task status API / UI. */
   onProgress?: (event: string, detail?: string) => void;
@@ -196,8 +200,13 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
   }
   push(baseEv(opts, sessionId, 'prompt.submit', { detail: task.slice(0, 100) }));
 
-  const designMd = (await readDesignMd(opts.workspaceRoot)).trim().slice(0, 6_000);
-  const memory = await loadAgentMemory(opts.workspaceRoot, opts.sessionId);
+  const [designRaw, memory, jobRaw] = await Promise.all([
+    readDesignMd(opts.workspaceRoot),
+    loadAgentMemory(opts.workspaceRoot, opts.sessionId),
+    opts.sessionId ? readJobDescription(opts.workspaceRoot, opts.sessionId) : Promise.resolve(''),
+  ]);
+  const designMd = designRaw.trim().slice(0, 6_000);
+  const jobMd = jobRaw.slice(0, 4_000);
   if (depth === 0 && opts.agentName) {
     void upsertTaskCard(opts.workspaceRoot, {
       lane: 'in-progress',
@@ -205,8 +214,14 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
       task,
     }).catch(() => {});
   }
+  const doodat = opts.workMode === 'doodat';
   const systemParts = [
-    'You are a coding agent working inside a sandboxed workspace.',
+    doodat
+      ? 'You are an office agent working on the live doodat.ai website (doodat mode). Prefer probing the live site; local scratch is only for notes.'
+      : 'You are a coding agent working inside a sandboxed workspace.',
+    opts.agentName
+      ? `Your title is ${opts.agentName}${opts.agentRole ? ` (${opts.agentRole})` : ''}. Follow your JOB.md responsibilities.`
+      : '',
     'Always use tools — never only describe the plan. Prefer write_file for creating deliverables.',
     'When finished, call finish_task with a short summary. Do not ask the user questions — act.',
     'Use update_task_board to move work across TASKS.md lanes (backlog / in-progress / blocked / done).',
@@ -219,6 +234,7 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
     designMd
       ? 'If the task involves UI, CSS, or landing pages, follow DESIGN.md in the workspace (tokens and rules below). Do not invent a new palette.'
       : '',
+    jobMd ? `\n--- JOB.md ---\n${jobMd}\n--- end JOB.md ---` : '',
     memory.combined ? `\n--- MEMORY ---\n${memory.combined}\n--- end MEMORY ---` : '',
     designMd ? `\n--- DESIGN.md ---\n${designMd}\n--- end DESIGN.md ---` : '',
   ].filter(Boolean);
