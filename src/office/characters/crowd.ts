@@ -403,7 +403,7 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
     // Desk holders stay at their desk when idle so role labels stay on-camera.
     // Overflow agents (deskIndex < 0) still wander the lounge / arcade.
     if (s.state === 'available') {
-      if (s.deskIndex >= 0) return { ...this.home(s).side, activity: 'idle' };
+      if (s.deskIndex >= 0) return this.deskIdleSpot(s);
       return this.wanderSpot(s);
     }
     const h = this.home(s);
@@ -420,6 +420,21 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
       default:
         return s.celebrateLeft > 0 ? { ...h.side, activity: 'celebrate' } : { ...h.seat, activity: 'relax' };
     }
+  }
+
+  /** Idle at desk with per-agent facing + activity (re-rolled via rng so the crew desyncs). */
+  private deskIdleSpot(s: AgentSim<T>): Spot {
+    const h = this.home(s);
+    const acts: Activity[] = ['idle', 'tap', 'mug', 'book', 'puzzled', 'relax'];
+    const activity = acts[Math.floor(s.rng() * acts.length) % acts.length];
+    const yawJitter = (s.rng() - 0.5) * 1.25;
+    return {
+      ...h.side,
+      id: h.side.id,
+      yaw: h.side.yaw + yawJitter,
+      activity,
+      dwell: [6, 16],
+    };
   }
 
   private exitSpot(s: AgentSim<T>): Spot {
@@ -488,7 +503,10 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
       if (s.pending) s.pending = spot;
       else s.spot = spot;
       if (s.phase === 'idle' || s.phase === 'settling') this.setActivity(s, spot.activity);
-      if (spot.dwell && spot.res) s.dwellLeft = randRange(s.rng, spot.dwell[0], spot.dwell[1]);
+      // Desk idle spots use res:null but still carry dwell for activity re-rolls.
+      if (spot.dwell) s.dwellLeft = randRange(s.rng, spot.dwell[0], spot.dwell[1]);
+      // Apply yaw changes even when staying on the same desk side id.
+      if (!s.pending && s.phase === 'idle') s.yaw = spot.yaw;
       return;
     }
     // release previous reservations (pending or current)
@@ -705,10 +723,11 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
             s.z += dz * k;
           }
         }
-        // Desk holders (deskIndex >= 0) stay at home.side — desk spots use res:null, so
-        // without this guard the !spot.res branch below would send them wandering again.
+        // Desk holders stay near their desk but re-roll facing/activity so they don't
+        // stand and sway in unison (desk spots use res:null).
         if (s.state === 'available' && s.deskIndex >= 0) {
-          // stay put
+          s.dwellLeft -= dt;
+          if (s.dwellLeft <= 0) this.setGoal(s, this.deskIdleSpot(s));
         } else if (s.state === 'available' && spot?.res?.startsWith('poi:')) {
           s.dwellLeft -= dt;
           if (s.dwellLeft <= 0) this.setGoal(s, this.wanderSpot(s));
@@ -736,10 +755,10 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
         break;
     }
 
-    // Walk cycle
+    // Walk cycle — only advance phase while actually moving (avoids synced “dancing”).
     const walkTarget = moving ? clamp(s.speed / WALK_SPEED, 0, 1) : 0;
     s.walk = approach(s.walk, walkTarget, dt * 5);
-    s.walkPhase += dt * (s.speed * 7.2);
+    if (s.speed > 0.02) s.walkPhase += dt * (s.speed * 7.2);
   }
 
   private arrive(s: AgentSim<T>): void {

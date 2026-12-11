@@ -157,6 +157,7 @@ export class LocalAgentRunner {
     );
 
     this.seedPoolPresence();
+    this.ceoDirect(trimmed, 'start');
     void this.execute(id, trimmed, det.baseUrl, model, agent);
 
     return { id, model, baseUrl: det.baseUrl, agentId: agent.id, agentName: agent.name };
@@ -174,7 +175,7 @@ export class LocalAgentRunner {
   }
 
   /**
-   * Put each crew member in the office once (role title as primary name).
+   * Ensure every pool member (incl. CEO) is in the office.
    * Also drops stale pre-pool Ollama sessions (e.g. old task-* Nyx duplicates).
    */
   private seedPoolPresence(): void {
@@ -182,9 +183,9 @@ export class LocalAgentRunner {
     this.engine.removeWhere(
       (a) => a.provider === 'ollama' && a.kind === 'main' && !keep.has(a.sessionId),
     );
-    if (this.presenceSeeded) return;
-    this.presenceSeeded = true;
     for (const m of this.pool.list()) {
+      const key = `ollama:${m.id}`;
+      if (this.engine.getAgent(key)) continue;
       this.engine.ingest({
         provider: 'ollama',
         kind: 'session.start',
@@ -196,6 +197,47 @@ export class LocalAgentRunner {
         agentRole: m.roleLabel,
         detail: `pool seed · ${m.specialty}`,
         reason: 'startup',
+      });
+    }
+    this.presenceSeeded = true;
+  }
+
+  /** Matthew's direction shows on the CEO character while a specialist runs the work. */
+  private ceoDirect(task: string, phase: 'start' | 'done' | 'error'): void {
+    const ceo = this.pool.ceo();
+    if (!ceo) return;
+    const base = {
+      provider: 'ollama' as const,
+      ts: Date.now(),
+      sessionId: ceo.id,
+      projectPath: this.workspaceRoot,
+      projectName: 'workspace',
+      agentName: ceo.name,
+      agentRole: ceo.roleLabel,
+    };
+    if (phase === 'start') {
+      this.engine.ingest({
+        ...base,
+        kind: 'prompt.submit',
+        detail: `Directing: ${task.slice(0, 90)}`,
+      });
+      this.engine.ingest({
+        ...base,
+        kind: 'tool.start',
+        toolName: 'Direct',
+        toolUseId: `ceo-direct-${Date.now().toString(36)}`,
+        detail: task.slice(0, 80),
+      });
+    } else {
+      this.engine.ingest({
+        ...base,
+        kind: 'turn.stop',
+        detail: phase === 'done' ? 'Direction complete' : 'Direction failed',
+      });
+      this.engine.ingest({
+        ...base,
+        kind: 'task.completed',
+        detail: phase === 'done' ? 'Crew briefed' : 'Needs follow-up',
       });
     }
   }
@@ -265,6 +307,7 @@ export class LocalAgentRunner {
         result.ok ? `rounds=${result.rounds} ${result.summary.slice(0, 100)}` : result.error,
       );
       this.pool.release(agent.id, result.ok);
+      this.ceoDirect(task, result.ok ? 'done' : 'error');
     } catch (err) {
       rec.phase = 'error';
       rec.error = err instanceof Error ? err.message : String(err);
@@ -272,6 +315,7 @@ export class LocalAgentRunner {
       this.last = rec;
       this.appendProgress(rec, 'error', rec.error);
       this.pool.release(agent.id, false);
+      this.ceoDirect(task, 'error');
     } finally {
       if (this.activeTaskId === id) this.activeTaskId = null;
     }

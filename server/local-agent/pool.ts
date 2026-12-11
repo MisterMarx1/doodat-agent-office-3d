@@ -7,7 +7,7 @@
  * Phase 2 (DESIGN.md): parent→child delegation via `delegate_task`.
  */
 
-export type AgentSpecialty = 'coder' | 'reviewer' | 'watcher' | 'general';
+export type AgentSpecialty = 'ceo' | 'coder' | 'reviewer' | 'watcher' | 'general';
 
 export type PoolAgentStatus = 'idle' | 'busy';
 
@@ -25,10 +25,16 @@ export interface PoolAgent {
 }
 
 /**
- * Default doodat crew. Titles Matthew sees in the office:
- *   Coder · Watcher · Reviewer
+ * Default doodat crew. Titles in the office:
+ *   CEO (Matthew) · Coder · Watcher · Reviewer
  */
 export const DEFAULT_CREW: ReadonlyArray<Omit<PoolAgent, 'status' | 'currentTaskId' | 'tasksCompleted'>> = [
+  {
+    id: 'pool-ceo',
+    name: 'CEO',
+    specialty: 'ceo',
+    roleLabel: 'Matthew · sets direction',
+  },
   {
     id: 'pool-coder',
     name: 'Coder',
@@ -49,13 +55,18 @@ export const DEFAULT_CREW: ReadonlyArray<Omit<PoolAgent, 'status' | 'currentTask
   },
 ];
 
-/** Heuristic specialty from task text (no LLM router in phase 1). */
+/** Heuristic specialty from task text (no LLM router in phase 1). Never routes to CEO. */
 export function inferSpecialty(task: string): AgentSpecialty {
   const t = task.toLowerCase();
   if (/\b(review|critique|lint|audit|check|verify|qa|validate)\b/.test(t)) return 'reviewer';
   if (/\b(watch|monitor|observe|status|list files|what.?s in)\b/.test(t)) return 'watcher';
   if (/\b(write|create|implement|fix|code|edit|refactor|build|hello\.txt)\b/.test(t)) return 'coder';
   return 'general';
+}
+
+/** CEO is Matthew's avatar — not acquired for specialty coding work. */
+export function isWorkerSpecialty(s: AgentSpecialty): boolean {
+  return s !== 'ceo';
 }
 
 export class AgentPool {
@@ -92,7 +103,11 @@ export class AgentPool {
    */
   acquire(preferred: AgentSpecialty, taskId: string, excludeId?: string): PoolAgent | null {
     const idle = [...this.members.values()].filter(
-      (m) => m.status === 'idle' && (!excludeId || m.id !== excludeId),
+      (m) =>
+        m.status === 'idle' &&
+        (!excludeId || m.id !== excludeId) &&
+        // CEO embodies Matthew's direction — specialists do the hands-on work.
+        (preferred === 'ceo' ? m.specialty === 'ceo' : isWorkerSpecialty(m.specialty)),
     );
     if (!idle.length) return null;
 
@@ -117,10 +132,15 @@ export class AgentPool {
   }
 
   hasIdle(): boolean {
-    return [...this.members.values()].some((m) => m.status === 'idle');
+    return [...this.members.values()].some((m) => m.status === 'idle' && isWorkerSpecialty(m.specialty));
   }
 
   anyBusy(): boolean {
-    return [...this.members.values()].some((m) => m.status === 'busy');
+    return [...this.members.values()].some((m) => m.status === 'busy' && isWorkerSpecialty(m.specialty));
+  }
+
+  /** Matthew's CEO avatar in the pool. */
+  ceo(): PoolAgent | undefined {
+    return this.get('pool-ceo');
   }
 }

@@ -263,7 +263,9 @@ export const Character = memo(function Character({ sim, agent, showLabels, shado
     const delta = Math.min(deltaRaw, 0.1);
     const dt = animate ? delta * animSpeed() : 0;
     st.t += dt;
-    const t = st.t;
+    // Desync idle sway per character (shared clock looked like a dance chorus).
+    const t = st.t + s.seed * 47;
+    const tempo = 0.65 + s.seed * 0.9;
 
     root.position.set(s.x, 0, s.z);
     root.rotation.y = s.yaw;
@@ -287,7 +289,7 @@ export const Character = memo(function Character({ sim, agent, showLabels, shado
     st.w = approach(st.w, s.phase === 'idle' || s.phase === 'settling' ? 1 : 0, animate ? delta * 4 : 1);
     const Q = neutral(st.q);
     const at = s.activityTime;
-    const breath = animate ? Math.sin(t * 2.1) * 0.012 : 0;
+    const breath = animate ? Math.sin(t * 2.1 * tempo) * 0.012 : 0;
     let showMug = false;
     let showCup = false;
     let showBook = false;
@@ -406,10 +408,11 @@ export const Character = memo(function Character({ sim, agent, showLabels, shado
         break;
       }
       default:
-        Q.armLx = Math.sin(t * 0.9) * 0.04;
+        Q.armLx = Math.sin(t * 0.9 * tempo) * 0.04;
         Q.armRx = -Q.armLx;
-        Q.headRy = Math.sin(t * 0.37) * 0.25;
-        Q.bodyRz = Math.sin(t * 0.6) * 0.015;
+        Q.headRy = Math.sin(t * 0.37 * tempo) * 0.25;
+        Q.bodyRz = Math.sin(t * 0.6 * tempo) * 0.015;
+        Q.headRx = Math.sin(t * 0.22 * tempo + s.seed * 6) * 0.04;
     }
     const w = smooth(clamp(st.w, 0, 1));
     P.legL = lerp(P.legL, Q.legL, w);

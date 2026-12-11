@@ -28,13 +28,16 @@ describe('AgentPool specialty routing', () => {
     expect(child!.id).not.toBe('pool-coder');
   });
 
-  it('returns null when no idle agents remain', () => {
+  it('returns null when no idle workers remain (CEO is not a worker)', () => {
     const pool = new AgentPool();
+    expect(pool.ceo()?.name).toBe('CEO');
     expect(pool.acquire('coder', 't1')).not.toBeNull();
     expect(pool.acquire('watcher', 't2')).not.toBeNull();
     expect(pool.acquire('reviewer', 't3')).not.toBeNull();
     expect(pool.acquire('general', 't4')).toBeNull();
     expect(pool.hasIdle()).toBe(false);
+    // CEO stays idle — Matthew's avatar is never acquired for specialty work
+    expect(pool.get('pool-ceo')?.status).toBe('idle');
   });
 
   it('release returns member to idle', () => {

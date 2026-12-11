@@ -29,6 +29,19 @@ const SHOES = ['#1d201e', '#f2f1ec', '#5f3f2b', '#2b2f2c'];
 const ACCESSORIES: Accessory[] = ['headset', 'none', 'glasses', 'headset', 'none', 'glasses', 'none'];
 
 export function lookFor(key: string): Look {
+  // Matthew's CEO avatar — distinctive, stable look (not random each seed).
+  if (key.includes('pool-ceo')) {
+    return {
+      skin: '#eab894',
+      hair: 'short',
+      hairColor: '#2b2220',
+      hatColor: '#3b403c',
+      pants: '#2f3a4a',
+      shoes: '#1d201e',
+      accessory: 'glasses',
+      height: 1.02,
+    };
+  }
   const rng = mulberry32(hashString(key) ^ 0x9e3779b9);
   const pick = <T>(arr: readonly T[]) => arr[Math.floor(rng() * arr.length)];
   const hair = pick(HAIRS);
