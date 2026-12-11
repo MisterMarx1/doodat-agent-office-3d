@@ -28,6 +28,9 @@ export interface LabelEntry {
 
 const _v = new THREE.Vector3();
 const GAP = 4;
+/** Keep tags below the app top bar / above the task panel (canvas uses overflow:hidden). */
+const PAD_TOP = 52;
+const PAD_BOTTOM = 100;
 
 export class LabelLayout {
   private entries: LabelEntry[] = [];
@@ -96,6 +99,16 @@ export class LabelLayout {
         if (!moved) break;
       }
       e.targetDy = dy;
+    }
+    // Pull labels that would sit under the top bar (or off the bottom) back into the canvas.
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (!e.visible) continue;
+      const h = e.h * scale;
+      const top = e.sy + e.targetDy - h;
+      if (top < PAD_TOP) e.targetDy += PAD_TOP - top;
+      const bottom = e.sy + e.targetDy;
+      if (bottom > height - PAD_BOTTOM) e.targetDy -= bottom - (height - PAD_BOTTOM);
     }
     for (let i = 0; i < list.length; i++) {
       const e = list[i];

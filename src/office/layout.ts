@@ -189,7 +189,9 @@ export const DESK_CLUSTERS: DeskCluster[] = [
  * Slots: A/F 0,1,2 (x 0.4, 2.0, 3.6) · A/B 3,4,5 · B/F 6,7 (x 7.6, 9.2) · B/B 8,9.
  * Must be a permutation of 0..DESK_COUNT-1 (checked at load time and in nav.test.ts).
  */
-export const DESK_ORDER: readonly number[] = [5, 6, 0, 9, 3, 7, 2, 8, 4, 1];
+// Desk 0 (first pool agent / Coder) uses a front-row seat so the role label is not
+// clipped under the top bar (old slot 5 sat at the top of the isometric view).
+export const DESK_ORDER: readonly number[] = [2, 6, 0, 9, 3, 7, 5, 8, 4, 1];
 
 function buildDesks(): DeskLayout[] {
   const slots = buildDeskSlots();
