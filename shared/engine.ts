@@ -177,6 +177,18 @@ export class OfficeEngine {
     this.waitingForChild.clear();
   }
 
+  /** Remove agents matching a predicate (e.g. purge stale pre-pool Ollama sessions). */
+  removeWhere(pred: (a: AgentSnapshot) => boolean): number {
+    let n = 0;
+    for (const a of [...this.agents.values()]) {
+      if (pred(a)) {
+        this.removeAgent(a.key);
+        n += 1;
+      }
+    }
+    return n;
+  }
+
   /* ------------------------------------------------------------------------ */
 
   ingest(ev: NormalizedEvent): void {
@@ -740,7 +752,9 @@ function shortProvider(p: string): string {
 function defaultRole(p: string): string {
   switch (p) {
     case 'claude-code':
-      return 'Claude Code';
+      return 'Local agent';
+    case 'ollama':
+      return 'Ollama agent';
     case 'demo':
       return 'Demo agent';
     default:

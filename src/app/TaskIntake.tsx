@@ -28,11 +28,20 @@ interface TaskStatusRecord {
   result?: { summary?: string; ok?: boolean };
 }
 
+interface PoolMember {
+  id: string;
+  name: string;
+  specialty: string;
+  roleLabel: string;
+  status: string;
+}
+
 interface AgentStatus {
   busy?: boolean;
   workspace?: string;
   activeTaskId?: string | null;
   tasks?: Record<string, TaskStatusRecord>;
+  pool?: PoolMember[];
   ollama?: {
     ok?: boolean;
     model?: string | null;
@@ -148,12 +157,19 @@ export function TaskIntake({ className }: TaskIntakeProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task, model: model || undefined }),
       });
-      const body = (await res.json()) as { accepted?: boolean; id?: string; model?: string; error?: string };
+      const body = (await res.json()) as {
+        accepted?: boolean;
+        id?: string;
+        model?: string;
+        agentName?: string;
+        error?: string;
+      };
       if (!res.ok || !body.accepted || !body.id) {
         setErr(body.error || `Request failed (${res.status})`);
         return;
       }
-      setMsg(t('app.task.queued', { id: body.id, model: body.model || model }));
+      const who = body.agentName ? ` · ${body.agentName}` : '';
+      setMsg(`${t('app.task.queued', { id: body.id, model: body.model || model })}${who}`);
       void refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -214,6 +230,24 @@ export function TaskIntake({ className }: TaskIntakeProps) {
           {selectedMeta.label || selectedMeta.name}
           {/huihui-qwen35/i.test(selectedMeta.name) ? ` · ${t('app.task.huihuiHint')}` : ''}
         </p>
+      )}
+
+      {status?.pool && status.pool.length > 0 && (
+        <ul className="mb-2 flex flex-wrap gap-1" aria-label={t('app.task.crew')}>
+          {status.pool.map((m) => (
+            <li
+              key={m.id}
+              title={m.roleLabel}
+              className={cx(
+                'rounded border px-1.5 py-0.5 font-mono text-[10px]',
+                m.status === 'busy' ? 'border-state-working/50 text-state-working' : 'border-ink-700 text-ink-300',
+              )}
+            >
+              {m.name}
+              <span className="text-ink-500"> · {m.status}</span>
+            </li>
+          ))}
+        </ul>
       )}
 
       <p className="mb-2 text-[10px] leading-snug text-ink-500" title={status?.runtimes?.lookatmyquant?.note}>

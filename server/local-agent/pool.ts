@@ -1,12 +1,10 @@
 /**
- * Persistent agent pool — CrewAI-style named specialists + simple specialty routing.
+ * Persistent agent pool — CrewAI-style specialists + simple specialty routing.
  *
- * Phase 1: fixed crew of idle/busy members; route tasks to an idle agent whose
- * specialty matches (else any idle). Stable sessionId → OfficeEngine reuses the
- * same 3D character instead of spawning a fresh Nyx each task.
+ * Display labels are **role titles** (Coder / Watcher / Reviewer), not nicknames.
+ * Stable session ids keep the same 3D character across tasks.
  *
- * Phase 2 (see DESIGN.md): parent→child delegation via a `delegate_task` tool
- * (LangGraph subagents-as-tools / Swarm handoff pattern).
+ * Phase 2 (DESIGN.md): parent→child delegation via `delegate_task`.
  */
 
 export type AgentSpecialty = 'coder' | 'reviewer' | 'watcher' | 'general';
@@ -16,40 +14,45 @@ export type PoolAgentStatus = 'idle' | 'busy';
 export interface PoolAgent {
   /** Stable id used as OfficeEngine sessionId (`ollama:<id>`). */
   id: string;
+  /** Primary UI / 3D label — the role title (e.g. "Coder"). */
   name: string;
   specialty: AgentSpecialty;
+  /** Secondary blurb under the title. */
   roleLabel: string;
   status: PoolAgentStatus;
   currentTaskId: string | null;
   tasksCompleted: number;
 }
 
-/** Default doodat crew — persistent, distinct names for the 3D office. */
+/**
+ * Default doodat crew. Titles Matthew sees in the office:
+ *   Coder · Watcher · Reviewer
+ */
 export const DEFAULT_CREW: ReadonlyArray<Omit<PoolAgent, 'status' | 'currentTaskId' | 'tasksCompleted'>> = [
   {
-    id: 'pool-nyx',
-    name: 'Nyx',
+    id: 'pool-coder',
+    name: 'Coder',
     specialty: 'coder',
-    roleLabel: 'Coder · implements files and tools',
+    roleLabel: 'Writes and edits files',
   },
   {
-    id: 'pool-mira',
-    name: 'Mira',
-    specialty: 'reviewer',
-    roleLabel: 'Reviewer · checks quality and correctness',
-  },
-  {
-    id: 'pool-pax',
-    name: 'Pax',
+    id: 'pool-watcher',
+    name: 'Watcher',
     specialty: 'watcher',
-    roleLabel: 'Watcher · monitors workspace and reports status',
+    roleLabel: 'Monitors workspace and events',
+  },
+  {
+    id: 'pool-reviewer',
+    name: 'Reviewer',
+    specialty: 'reviewer',
+    roleLabel: 'Checks output and validates',
   },
 ];
 
 /** Heuristic specialty from task text (no LLM router in phase 1). */
 export function inferSpecialty(task: string): AgentSpecialty {
   const t = task.toLowerCase();
-  if (/\b(review|critique|lint|audit|check|verify|qa)\b/.test(t)) return 'reviewer';
+  if (/\b(review|critique|lint|audit|check|verify|qa|validate)\b/.test(t)) return 'reviewer';
   if (/\b(watch|monitor|observe|status|list files|what.?s in)\b/.test(t)) return 'watcher';
   if (/\b(write|create|implement|fix|code|edit|refactor|build|hello\.txt)\b/.test(t)) return 'coder';
   return 'general';
@@ -78,8 +81,12 @@ export class AgentPool {
     return m ? { ...m } : undefined;
   }
 
+  sessionIds(): Set<string> {
+    return new Set(this.members.keys());
+  }
+
   /**
-   * Pick an idle agent: prefer matching specialty, then general, then any idle.
+   * Pick an idle agent: prefer matching specialty, then coder/general, then any idle.
    * Returns null if every member is busy.
    */
   acquire(preferred: AgentSpecialty, taskId: string): PoolAgent | null {
@@ -106,12 +113,10 @@ export class AgentPool {
     if (ok) m.tasksCompleted += 1;
   }
 
-  /** True when at least one member can take work. */
   hasIdle(): boolean {
     return [...this.members.values()].some((m) => m.status === 'idle');
   }
 
-  /** True when any member is busy (serial-friendly busy flag for status API). */
   anyBusy(): boolean {
     return [...this.members.values()].some((m) => m.status === 'busy');
   }

@@ -61,7 +61,9 @@ export function AgentLabel({ agent, sim, selected, hovered, y }: Props) {
   const expanded = selected || hovered;
   const showState = expanded || LOUD_STATES.has(agent.state);
   const showTool = expanded && agent.state === 'working' && !!agent.currentTool;
-  const name = agent.name.length > 22 ? `${agent.name.slice(0, 21)}…` : agent.name;
+  // Role title is the primary label (pool uses name = "Coder" / "Watcher" / "Reviewer").
+  const rawTitle = agent.name;
+  const name = rawTitle.length > 22 ? `${rawTitle.slice(0, 21)}…` : rawTitle;
   const stateText = t(`state.${agent.state}`);
 
   // Content changed → re-measure on the next frame.

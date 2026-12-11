@@ -68,8 +68,11 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 
 ### Phase 1 — persistent pool + reuse (implemented)
 
-- Fixed crew in `server/local-agent/pool.ts`: **Nyx** (coder), **Mira** (reviewer), **Pax** (watcher).
-- Each member has a **stable `id` used as `sessionId`**, so `OfficeEngine` key `ollama:<id>` reuses the same 3D character.
+- Fixed crew in `server/local-agent/pool.ts` — **primary labels are role titles**:
+  - **Coder** — writes and edits files (`pool-coder`)
+  - **Watcher** — monitors workspace and events (`pool-watcher`)
+  - **Reviewer** — checks output and validates (`pool-reviewer`)
+- Each member has a **stable `id` used as `sessionId`**, so `OfficeEngine` key `ollama:<id>` reuses the same 3D character. Stale pre-pool Ollama sessions are purged on seed.
 - Task intake → `inferSpecialty(task)` → `pool.acquire(specialty)` prefers an **idle** matching agent, else any idle.
 - One Ollama loop still runs per task; the runner rejects enqueue when **no idle** member exists (no unbounded spawn).
 - On completion the member returns to **idle** and stays in the scene (`done` → `available` via engine tick). No despawn-on-finish.

@@ -172,8 +172,15 @@ export class LocalAgentRunner {
     console.log(line);
   }
 
-  /** Put each crew member in the office once so they are visible while idle. */
+  /**
+   * Put each crew member in the office once (role title as primary name).
+   * Also drops stale pre-pool Ollama sessions (e.g. old task-* Nyx duplicates).
+   */
   private seedPoolPresence(): void {
+    const keep = this.pool.sessionIds();
+    this.engine.removeWhere(
+      (a) => a.provider === 'ollama' && a.kind === 'main' && !keep.has(a.sessionId),
+    );
     if (this.presenceSeeded) return;
     this.presenceSeeded = true;
     for (const m of this.pool.list()) {
