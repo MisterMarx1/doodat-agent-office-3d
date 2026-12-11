@@ -11,7 +11,7 @@
  *   done         -> celebrate beside the desk (~3 s), then sit back and relax
  *   error        -> sit at the desk, slumped
  *   unknown      -> stand beside the desk, puzzled
- *   available    -> wander between points of interest (sofa, coffee, window, ...)
+ *   available    -> desk holders idle at home.side; overflow agents wander POIs
  *   disconnected -> walk to the exit area near the door, fade to a grey ghost
  *   (removed)    -> walk out through the door and fade away
  */
@@ -705,11 +705,15 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
             s.z += dz * k;
           }
         }
-        if (s.state === 'available' && spot?.res?.startsWith('poi:')) {
+        // Desk holders (deskIndex >= 0) stay at home.side — desk spots use res:null, so
+        // without this guard the !spot.res branch below would send them wandering again.
+        if (s.state === 'available' && s.deskIndex >= 0) {
+          // stay put
+        } else if (s.state === 'available' && spot?.res?.startsWith('poi:')) {
           s.dwellLeft -= dt;
           if (s.dwellLeft <= 0) this.setGoal(s, this.wanderSpot(s));
         } else if (s.state === 'available' && !spot?.res) {
-          // waiting for a POI to free up
+          // Overflow agents waiting for a POI to free up
           s.dwellLeft -= dt;
           if (s.dwellLeft <= 0) {
             s.dwellLeft = 3;

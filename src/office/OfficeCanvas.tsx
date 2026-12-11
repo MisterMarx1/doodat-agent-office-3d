@@ -10,6 +10,7 @@ import type { AgentSnapshot } from '../../shared/protocol.ts';
 import { useLocale } from '../i18n/index.ts';
 import { useOfficeStore } from '../state/store.ts';
 import { Crowd } from './characters/crowd.ts';
+import { LabelPortalContext } from './characters/labelPortal.ts';
 import { BACKGROUND } from './materials.ts';
 import { getNavGrid } from './nav/index.ts';
 import { qualityConfig, SceneContext, type SceneCtx, type Variant } from './runtime.ts';
@@ -87,9 +88,16 @@ export default function OfficeCanvas({ variant, className }: OfficeCanvasProps) 
   const [generation, setGeneration] = useState(0);
   const [contextLost, setContextLost] = useState(false);
   const [inView, setInView] = useState(true);
+  const [labelPortalEpoch, setLabelPortalEpoch] = useState(0);
   const wrap = useRef<HTMLDivElement>(null);
+  const labelPortal = useRef<HTMLElement | null>(null);
+  const setLabelPortal = useCallback((node: HTMLDivElement | null) => {
+    labelPortal.current = node;
+    setLabelPortalEpoch((n) => n + 1);
+  }, []);
 
   const ctx = useMemo<SceneCtx>(() => ({ crowd, config, variant }), [crowd, config, variant]);
+  const labelPortalValue = useMemo(() => ({ portal: labelPortal, epoch: labelPortalEpoch }), [labelPortalEpoch]);
 
   // Dev-only debugging handle (inspect the crowd simulation from the console).
   useEffect(() => {
@@ -144,26 +152,30 @@ export default function OfficeCanvas({ variant, className }: OfficeCanvasProps) 
         <Fallback title="crashTitle" body="contextLostBody" onRetry={reset} />
       ) : (
         <SceneErrorBoundary onReset={reset}>
-          <Canvas
-            key={`${quality}:${generation}`}
-            orthographic
-            dpr={config.dpr}
-            shadows={config.shadows ? { enabled: true, type: THREE.PCFShadowMap } : false}
-            frameloop={inView ? 'always' : 'never'}
-            camera={{ position: [30, 30, 30], zoom: 30, near: 0.1, far: 400 }}
-            gl={{ antialias: !config.postFx, powerPreference: 'high-performance', alpha: false, stencil: false }}
-            ref={watchCanvas}
-            role="img"
-            aria-label={officeString(locale, 'canvasLabel')}
-            style={{ touchAction: variant === 'preview' ? 'pan-y' : 'none' }}
-            onCreated={({ gl }) => {
-              gl.setClearColor(BACKGROUND, 1);
-            }}
-          >
-            <SceneContext.Provider value={ctx}>
-              <Scene />
-            </SceneContext.Provider>
-          </Canvas>
+          <LabelPortalContext.Provider value={labelPortalValue}>
+            <Canvas
+              key={`${quality}:${generation}`}
+              orthographic
+              dpr={config.dpr}
+              shadows={config.shadows ? { enabled: true, type: THREE.PCFShadowMap } : false}
+              frameloop={inView ? 'always' : 'never'}
+              camera={{ position: [30, 30, 30], zoom: 30, near: 0.1, far: 400 }}
+              gl={{ antialias: !config.postFx, powerPreference: 'high-performance', alpha: false, stencil: false }}
+              ref={watchCanvas}
+              role="img"
+              aria-label={officeString(locale, 'canvasLabel')}
+              style={{ touchAction: variant === 'preview' ? 'pan-y' : 'none' }}
+              onCreated={({ gl }) => {
+                gl.setClearColor(BACKGROUND, 1);
+              }}
+            >
+              <SceneContext.Provider value={ctx}>
+                <Scene />
+              </SceneContext.Provider>
+            </Canvas>
+            {/* Stable host for agent name tags — keeps drei Html createRoot targets from flipping. */}
+            <div ref={setLabelPortal} className="pointer-events-none absolute inset-0 z-20 overflow-hidden" />
+          </LabelPortalContext.Provider>
         </SceneErrorBoundary>
       )}
     </div>
