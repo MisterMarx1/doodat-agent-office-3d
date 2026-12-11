@@ -62,7 +62,7 @@ export function responsibilitiesFor(specialty: AgentSpecialty): string[] {
       ];
     case 'cos':
       return [
-        'Sole recipient of Matthew’s co-company channel messages',
+        'Sole recipient of Matthew’s company channel messages',
         'Triage: workspace lock/clear, doodat↔repo mode, work vs banter',
         'Delegate to C-suite (fromCos) or hands-on specialists; may self-handle light hats',
         'Quality-gate worker output before it appears in chat (relay as worker on pass)',
@@ -109,7 +109,7 @@ export function toolsForSpecialty(specialty: AgentSpecialty): { depth0: string[]
   if (specialty === 'cos') {
     return {
       depth0: [
-        '- Co-company channel triage (plain chat → workspace / doodat mode / dispatch)',
+        '- Company channel triage (plain chat → workspace / doodat mode / dispatch)',
         '- Quality gate + relay for worker lines',
         '- `enqueueTask(..., { fromCos: true })` for C-suite delegation',
       ],

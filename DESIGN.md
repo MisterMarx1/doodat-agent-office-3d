@@ -104,10 +104,12 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 
 **Job descriptions:** `agents/<id>/JOB.md` generated at workspace start from pool + tools + hierarchy (`job-description.ts`) — not hand-written; regenerated when sources change.
 
-**Co-company channel** (`server/local-agent/office-chat.ts` + `src/app/OfficeChat.tsx`):
+**Company channel** (`server/local-agent/office-chat.ts` + `src/app/OfficeChat.tsx`):
 
 - Single shipped channel id `office`; every message has `tags` (`task` | `banter` | …) so we can split later without a rewrite.
-- Matthew → CoS only. Workers never post raw; CoS **quality-gates** drafts, requests fixes on fail, and on pass relays **as the worker** in the channel.
+- Matthew → CoS only. Workers never post raw; CoS **quality-gates** task drafts, requests fixes on fail, and on pass relays **as the worker** in the channel. Freeform / ambient banter is **not** quality-gated and is **not** blocked by empty workspace or doodat mode.
+- Ambient banter ticker posts occasional idle crew lines into the channel; each speak chooses a per-message `emote` (chat name + floating 3D glyph) — not a fixed role map.
+- Idle desk agents mostly stay near desks (labels readable) with short tethered lounge roams; overflow agents free-wander.
 - UI absorbs former TaskIntake: model pick, crew chips, progress, run-after-typing, Ollama badge; panel can collapse to a bar (persisted in `localStorage`).
 
 **OSS patterns (not vendored):** chief-of-staff-mcp triage, sage-team dispatcher, WoW chat addon UX (Glassy/iChat).

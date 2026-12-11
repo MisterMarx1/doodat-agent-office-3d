@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveInitialWorkspace } from '../server/app.ts';
 import { buildJobMarkdown } from '../server/local-agent/job-description.ts';
-import { qualityGate } from '../server/local-agent/office-chat.ts';
+import { chooseEmote, OfficeChat, qualityGate } from '../server/local-agent/office-chat.ts';
 import {
   AgentPool,
   CSUITE_SPECIALTIES,
@@ -9,6 +9,7 @@ import {
   inferSpecialty,
   isCsuiteSpecialty,
 } from '../server/local-agent/pool.ts';
+import type { WorkMode } from '../server/local-agent/work-mode.ts';
 import { DELEGATE_TASK_DEF, TOOL_DEFS, WORKSPACE_TOOL_DEFS, toolDefsForDepth } from '../server/local-agent/tools.ts';
 import { inferWorkModeIntent } from '../server/local-agent/work-mode.ts';
 import { inferWorkspaceIntent } from '../server/local-agent/workspace-intent.ts';
@@ -106,6 +107,65 @@ describe('CoS quality gate', () => {
     expect(qualityGate('').ok).toBe(false);
     expect(qualityGate('rm -rf /').ok).toBe(false);
     expect(qualityGate('Done — wrote hello.txt').ok).toBe(true);
+  });
+});
+
+describe('company channel ambient banter + emotes', () => {
+  function stubRunner(workspace: string | null = null, workMode: WorkMode = 'repo') {
+    let ws = workspace;
+    let mode = workMode;
+    return {
+      enqueueTask: async () => ({ id: 't1', agentId: 'pool-coder', agentName: 'Coder' }),
+      setWorkspace: (p: string | null) => {
+        ws = p;
+        return ws;
+      },
+      getWorkspace: () => (mode === 'doodat' ? null : ws),
+      setWorkMode: (m: WorkMode) => {
+        mode = m;
+        return mode;
+      },
+      getWorkMode: () => mode,
+    };
+  }
+
+  it('chooseEmote returns a non-empty glyph (no fixed role map)', () => {
+    const a = chooseEmote('hello');
+    const b = chooseEmote('Done — shipped the fix');
+    expect(a.length).toBeGreaterThan(0);
+    expect(b.length).toBeGreaterThan(0);
+  });
+
+  it('ambient banter posts with emote even when workspace is empty', () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner(null, 'repo'));
+    chat.stopAmbientBanter();
+    const msg = chat.tickAmbientBanter(Date.now() + 60_000);
+    expect(msg).not.toBeNull();
+    expect(msg!.tags).toContain('banter');
+    expect(msg!.emote).toBeTruthy();
+    expect(msg!.fromId).not.toBe('system');
+    expect(msg!.text.length).toBeGreaterThan(0);
+  });
+
+  it('ambient banter still runs in doodat mode (not suppressed)', () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner(null, 'doodat'));
+    chat.stopAmbientBanter();
+    const msg = chat.tickAmbientBanter(Date.now() + 60_000);
+    expect(msg).not.toBeNull();
+    expect(msg!.tags).toContain('banter');
+    expect(msg!.emote).toBeTruthy();
+  });
+
+  it('quality gate is for task drafts — banter lines are not gated', () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner());
+    chat.stopAmbientBanter();
+    const msg = chat.tickAmbientBanter(Date.now() + 60_000);
+    expect(msg).not.toBeNull();
+    // Ambient path never calls qualityGate; empty/short banter still posts.
+    expect(msg!.kind).toBe('say');
   });
 });
 

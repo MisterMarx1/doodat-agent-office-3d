@@ -1,6 +1,7 @@
 /**
- * 3D speech / task bubble above a character — face glyph left of the text.
- * Fed by the office store from the co-company channel (CoS-relayed worker lines included).
+ * 3D speech / task bubble above a character — face glyph left of the text,
+ * plus a floating per-message emote (same glyph as the company-channel line).
+ * Fed by the office store from the company channel (CoS-relayed worker lines included).
  */
 import { useEffect, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
@@ -86,6 +87,18 @@ export function SpeechBubble({ agentKey, sim, y }: Props) {
       return;
     }
     node.innerHTML = '';
+    const stack = document.createElement('div');
+    stack.className = 'flex flex-col items-center gap-1';
+
+    if (bubble.emote) {
+      const float = document.createElement('span');
+      float.textContent = bubble.emote;
+      float.className = 'text-2xl leading-none drop-shadow-md';
+      float.setAttribute('aria-hidden', 'true');
+      float.style.animation = 'doodat-emote-float 1.1s ease-out both';
+      stack.appendChild(float);
+    }
+
     const wrap = document.createElement('div');
     wrap.className =
       'flex max-w-[14rem] items-start gap-1.5 rounded-lg border border-white/15 bg-ink-900/90 px-2 py-1.5 text-[11px] leading-snug text-ink-100 shadow-lg backdrop-blur-sm';
@@ -98,7 +111,16 @@ export function SpeechBubble({ agentKey, sim, y }: Props) {
     body.className = 'pl-1.5';
     wrap.appendChild(face);
     wrap.appendChild(body);
-    node.appendChild(wrap);
+    stack.appendChild(wrap);
+    node.appendChild(stack);
+
+    if (!document.getElementById('doodat-emote-float-style')) {
+      const style = document.createElement('style');
+      style.id = 'doodat-emote-float-style';
+      style.textContent =
+        '@keyframes doodat-emote-float{0%{opacity:0;transform:translateY(8px) scale(0.7)}40%{opacity:1;transform:translateY(-2px) scale(1.1)}100%{opacity:1;transform:translateY(0) scale(1)}}';
+      document.head.appendChild(style);
+    }
   }, [node, bubble, alive]);
 
   return null;

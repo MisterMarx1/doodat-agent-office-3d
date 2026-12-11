@@ -11,7 +11,7 @@
  *   done         -> celebrate beside the desk (~3 s), then sit back and relax
  *   error        -> sit at the desk, slumped
  *   unknown      -> stand beside the desk, puzzled
- *   available    -> desk holders idle at home.side; overflow agents wander POIs
+ *   available    -> desk holders mostly at home.side with occasional short roam; overflow wander POIs
  *   disconnected -> walk to the exit area near the door, fade to a grey ghost
  *   (removed)    -> walk out through the door and fade away
  */
@@ -241,13 +241,6 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
           s.celebrateLeft = CELEBRATE_SECONDS;
         }
         this.onAgentChanged(s);
-      } else if (
-        a.state === 'available' &&
-        a.deskIndex >= 0 &&
-        s.spot?.id.startsWith('poi:')
-      ) {
-        // Bring desk agents back from lounge wander after behavior change / HMR.
-        this.onAgentChanged(s);
       }
     }
     for (const s of this.sims.values()) {
@@ -400,10 +393,12 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
 
   private desiredSpot(s: AgentSim<T>): Spot {
     if (s.state === 'disconnected') return this.exitSpot(s);
-    // Desk holders stay at their desk when idle so role labels stay on-camera.
-    // Overflow agents (deskIndex < 0) still wander the lounge / arcade.
+    // Desk holders: mostly at desk (labels readable) with occasional short roam;
+    // dwell logic pulls them home again. Overflow (deskIndex < 0) free-wander.
     if (s.state === 'available') {
-      if (s.deskIndex >= 0) return this.deskIdleSpot(s);
+      if (s.deskIndex >= 0) {
+        return s.rng() < 0.35 ? this.tetheredWanderSpot(s) : this.deskIdleSpot(s);
+      }
       return this.wanderSpot(s);
     }
     const h = this.home(s);
@@ -425,7 +420,7 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
   /** Idle at desk with per-agent facing + activity (re-rolled via rng so the crew desyncs). */
   private deskIdleSpot(s: AgentSim<T>): Spot {
     const h = this.home(s);
-    const acts: Activity[] = ['idle', 'tap', 'mug', 'book', 'puzzled', 'relax'];
+    const acts: Activity[] = ['idle', 'tap', 'mug', 'read', 'puzzled', 'relax'];
     const activity = acts[Math.floor(s.rng() * acts.length) % acts.length];
     const yawJitter = (s.rng() - 0.5) * 1.25;
     return {
@@ -433,8 +428,26 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
       id: h.side.id,
       yaw: h.side.yaw + yawJitter,
       activity,
-      dwell: [6, 16],
+      dwell: [5, 12],
     };
+  }
+
+  /**
+   * Short lounge visit for desk agents — prefer POIs near their desk so labels
+   * stay in the office neighborhood, then dwell returns them home.
+   */
+  private tetheredWanderSpot(s: AgentSim<T>): Spot {
+    const h = this.home(s);
+    const near = POIS.filter((p) => {
+      if (!p.wander || p.id === s.lastPoi || this.isReserved(`poi:${p.id}`)) return false;
+      const d = Math.hypot(p.approach.x - h.side.x, p.approach.z - h.side.z);
+      return d < 5.5;
+    });
+    const pool = near.length ? near : POIS.filter((p) => p.wander && !this.isReserved(`poi:${p.id}`));
+    if (!pool.length) return this.deskIdleSpot(s);
+    const poi = pool[Math.floor(s.rng() * pool.length) % pool.length];
+    const spot = this.poiSpot(poi);
+    return { ...spot, dwell: spot.dwell ?? [4, 9] };
   }
 
   private exitSpot(s: AgentSim<T>): Spot {
@@ -723,11 +736,20 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
             s.z += dz * k;
           }
         }
-        // Desk holders stay near their desk but re-roll facing/activity so they don't
-        // stand and sway in unison (desk spots use res:null).
+        // Desk holders: re-roll desk idle or take a short tethered roam; prefer home after a POI.
         if (s.state === 'available' && s.deskIndex >= 0) {
           s.dwellLeft -= dt;
-          if (s.dwellLeft <= 0) this.setGoal(s, this.deskIdleSpot(s));
+          if (s.dwellLeft <= 0) {
+            const atPoi = Boolean(spot?.res?.startsWith('poi:'));
+            const next = atPoi
+              ? s.rng() < 0.7
+                ? this.deskIdleSpot(s)
+                : this.tetheredWanderSpot(s)
+              : s.rng() < 0.48
+                ? this.tetheredWanderSpot(s)
+                : this.deskIdleSpot(s);
+            this.setGoal(s, next);
+          }
         } else if (s.state === 'available' && spot?.res?.startsWith('poi:')) {
           s.dwellLeft -= dt;
           if (s.dwellLeft <= 0) this.setGoal(s, this.wanderSpot(s));

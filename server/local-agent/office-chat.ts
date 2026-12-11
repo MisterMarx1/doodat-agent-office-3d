@@ -1,5 +1,5 @@
 /**
- * Office side-chat — WoW-inspired co-company channel (scroll log + emotes + assignments).
+ * Office side-chat — WoW-inspired company channel (scroll log + emotes + assignments).
  *
  * Patterns reused (prefer-existing-oss, not vendored):
  *   - DeanSingh/chief-of-staff-mcp — CoS triage/delegate; agents don't self-claim the role
@@ -72,9 +72,68 @@ export interface OfficeChatMessage {
   /** Expressive face glyph shown left of the bubble. */
   face: string;
   color: string;
+  /**
+   * Per-message emote chosen by the speaker (not a fixed role map).
+   * Shown next to the name in chat and floating above the 3D character.
+   */
+  emote?: string;
   /** Optional assignment target for task lines. */
   assignTo?: string;
 }
+
+/** Soft palette — speakers pick randomly (optionally word-biased), never a 1:1 role map. */
+const SPEAK_EMOTES = [
+  '😊',
+  '🙂',
+  '😉',
+  '🤔',
+  '😅',
+  '✨',
+  '🔥',
+  '👍',
+  '👀',
+  '☕',
+  '🛠️',
+  '📋',
+  '💡',
+  '🙌',
+  '🫡',
+  '😎',
+  '🤓',
+  '💬',
+  '🎯',
+  '🚀',
+] as const;
+
+/** Agent (or Matthew) chooses an emote for this message — random, lightly word-biased. */
+export function chooseEmote(text: string): string {
+  const pool = [...SPEAK_EMOTES];
+  if (/thank|cheers|nice|great|love/i.test(text)) pool.push('🙏', '😊', '🙌', '💛');
+  if (/done|ship|finish|ready|landed|shipped/i.test(text)) pool.push('✅', '🎉', '🚀', '🏁');
+  if (/think|hmm|wonder|maybe|consider/i.test(text)) pool.push('🤔', '💭', '🧐');
+  if (/watch|look|see|monitor/i.test(text)) pool.push('👀', '🔍');
+  if (/fix|bug|broke|fail/i.test(text)) pool.push('🔧', '😅', '🧪');
+  if (/coffee|break|lunch/i.test(text)) pool.push('☕', '🧋', '😴');
+  return pool[Math.floor(Math.random() * pool.length)]!;
+}
+
+const AMBIENT_LINES: ReadonlyArray<{ fromId: string; from: string; text: string }> = [
+  { fromId: 'pool-cos', from: 'Chief of Staff', text: 'Anyone need a hand before the next ask lands?' },
+  { fromId: 'pool-cfo', from: 'CFO', text: 'Resources look quiet — good window to lock a workspace.' },
+  { fromId: 'pool-coo', from: 'COO', text: 'Dispatch lane is clear. Ping me when something needs routing.' },
+  { fromId: 'pool-cto', from: 'CTO', text: 'Happy to dig into a technical spike if one shows up.' },
+  { fromId: 'pool-cio', from: 'CIO', text: 'Notes are tidy. Drop context and I’ll file it.' },
+  { fromId: 'pool-cmo', from: 'CMO', text: 'Channel’s calm — keep lines short and tagged.' },
+  { fromId: 'pool-chro', from: 'CHRO', text: 'Stretch break? Desk legs get stiff around here.' },
+  { fromId: 'pool-coder', from: 'Coder', text: 'Standing by with the editor warm.' },
+  { fromId: 'pool-watcher', from: 'Watcher', text: 'Board’s quiet. I’ll flag anything that moves.' },
+  { fromId: 'pool-reviewer', from: 'Reviewer', text: 'Ready to rubber-stamp or push back — your call.' },
+  { fromId: 'pool-cos', from: 'Chief of Staff', text: 'No workspace locked yet is fine — chat stays open either way.' },
+  { fromId: 'pool-cto', from: 'CTO', text: 'Doodat or repo, same crew. Just say the mode.' },
+  { fromId: 'pool-cmo', from: 'CMO', text: 'Who’s grabbing coffee? Figuratively speaking.' },
+  { fromId: 'pool-coder', from: 'Coder', text: 'I could use a small task to stay sharp.' },
+  { fromId: 'pool-chro', from: 'CHRO', text: 'Side-chat health looks good. Keep it friendly.' },
+];
 
 const FACES: Record<string, string> = {
   matthew: '🧐',
@@ -121,6 +180,9 @@ const EMOTES: Record<string, string> = {
 const MAX_LOG = 200;
 const USER_COOLDOWN_MS = 800;
 const AGENT_BANTER_COOLDOWN_MS = 4_000;
+/** Ambient freeform banter — independent of workspace / doodat / quality gate. */
+const AMBIENT_MIN_MS = 14_000;
+const AMBIENT_JITTER_MS = 18_000;
 const DEFAULT_CHANNEL: ChatChannelId = 'office';
 
 export class OfficeChat {
@@ -128,6 +190,8 @@ export class OfficeChat {
   private lastUserAt = 0;
   private lastBanterAt = 0;
   private listeners = new Set<(m: OfficeChatMessage) => void>();
+  private ambientTimer: ReturnType<typeof setTimeout> | null = null;
+  private ambientStopped = false;
 
   constructor(
     private readonly pool: AgentPool,
@@ -138,9 +202,63 @@ export class OfficeChat {
       tags: ['system'],
       from: 'Office',
       fromId: 'system',
-      text: 'Co-company channel open. Chief of Staff is listening — ask plainly, or /wave /dance /cheer.',
+      text: 'Company channel open. Chief of Staff is listening — ask plainly, or /wave /dance /cheer.',
       face: FACES.system,
       color: COLORS.system,
+    });
+    this.scheduleAmbientBanter();
+  }
+
+  /** Stop the idle banter ticker (tests / shutdown). */
+  stopAmbientBanter(): void {
+    this.ambientStopped = true;
+    if (this.ambientTimer) {
+      clearTimeout(this.ambientTimer);
+      this.ambientTimer = null;
+    }
+  }
+
+  private scheduleAmbientBanter(): void {
+    if (this.ambientStopped) return;
+    const delay = AMBIENT_MIN_MS + Math.floor(Math.random() * AMBIENT_JITTER_MS);
+    this.ambientTimer = setTimeout(() => {
+      this.ambientTimer = null;
+      try {
+        this.tickAmbientBanter();
+      } finally {
+        this.scheduleAmbientBanter();
+      }
+    }, delay);
+  }
+
+  /**
+   * Idle side-chat among the crew. Not gated on workspace or doodat mode.
+   * Freeform banter bypasses the CoS quality gate (that gate is for task/relay drafts only).
+   */
+  tickAmbientBanter(now = Date.now()): OfficeChatMessage | null {
+    if (now - this.lastBanterAt < AGENT_BANTER_COOLDOWN_MS) return null;
+    if (now - this.lastUserAt < 6_000) return null;
+    const idle = this.pool.list().filter((m) => m.status === 'idle' && m.id !== 'pool-ceo');
+    if (!idle.length) return null;
+    const idleIds = new Set(idle.map((m) => m.id));
+    const lines = AMBIENT_LINES.filter((l) => idleIds.has(l.fromId));
+    const line =
+      lines[Math.floor(Math.random() * lines.length)] ??
+      (() => {
+        const s = idle[Math.floor(Math.random() * idle.length)]!;
+        return { fromId: s.id, from: s.name, text: 'Anyone else restless, or just me?' };
+      })();
+    const speaker = idle.find((m) => m.id === line.fromId) ?? idle[0]!;
+    this.lastBanterAt = now;
+    return this.push({
+      kind: 'say',
+      tags: ['banter'],
+      from: speaker.name,
+      fromId: speaker.id,
+      text: line.text,
+      face: FACES[speaker.id] || '🙂',
+      color: COLORS[speaker.id] || '#94A3B8',
+      emote: chooseEmote(line.text),
     });
   }
 
@@ -559,6 +677,13 @@ export class OfficeChat {
   private push(
     partial: Omit<OfficeChatMessage, 'id' | 'ts' | 'channel'> & { ts?: number; channel?: ChatChannelId },
   ): OfficeChatMessage {
+    const text = partial.text.slice(0, 500);
+    const wantsEmote =
+      partial.emote !== undefined
+        ? partial.emote
+        : partial.kind !== 'system' && partial.fromId !== 'system'
+          ? chooseEmote(text)
+          : undefined;
     const m: OfficeChatMessage = {
       id: `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       ts: partial.ts ?? Date.now(),
@@ -567,9 +692,10 @@ export class OfficeChat {
       tags: partial.tags?.length ? [...partial.tags] : ['system'],
       from: partial.from,
       fromId: partial.fromId,
-      text: partial.text.slice(0, 500),
+      text,
       face: partial.face,
       color: partial.color,
+      emote: wantsEmote || undefined,
       assignTo: partial.assignTo,
     };
     this.log.push(m);

@@ -1,5 +1,5 @@
 /**
- * Bottom-left WoW-style co-company channel — absorbs former TaskIntake features:
+ * Bottom-left WoW-style company channel — absorbs former TaskIntake features:
  * model pick, crew status, progress, run-after-typing, Ollama badge, preferred model.
  * Messages go to Chief of Staff; workspace lock + task routing happen server-side.
  */
@@ -71,6 +71,8 @@ interface ChatMessage {
   text: string;
   face: string;
   color: string;
+  /** Per-message speaker-chosen emote (chat + 3D float). */
+  emote?: string;
   assignTo?: string;
 }
 
@@ -79,11 +81,13 @@ interface OfficeChatProps {
 }
 
 const PREFERRED_KEY = 'doodat-preferred-ollama-model';
-const COLLAPSED_KEY = 'doodat-cocompany-chat-collapsed';
+const COLLAPSED_KEY = 'doodat-company-chat-collapsed';
+const COLLAPSED_KEY_LEGACY = 'doodat-cocompany-chat-collapsed';
 
 function readCollapsed(): boolean {
   try {
-    return localStorage.getItem(COLLAPSED_KEY) === '1';
+    const v = localStorage.getItem(COLLAPSED_KEY) ?? localStorage.getItem(COLLAPSED_KEY_LEGACY);
+    return v === '1';
   } catch {
     return false;
   }
@@ -139,6 +143,11 @@ const ChatRow = memo(function ChatRow({ m }: { m: ChatMessage }) {
         <span className="font-mono text-[10px] font-semibold" style={{ color: m.color }}>
           {m.from}
         </span>
+        {m.emote ? (
+          <span className="ml-1 inline-block text-[12px] leading-none" aria-label={`emote ${m.emote}`} title="emote">
+            {m.emote}
+          </span>
+        ) : null}
         {m.kind === 'emote' ? (
           <span className="text-ink-400 italic"> {m.text}</span>
         ) : (
@@ -226,6 +235,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
           face: m.face,
           text: m.text,
           color: m.color,
+          emote: m.emote,
           ttlMs: m.kind === 'task' ? 12_000 : 8_000,
         });
       }
@@ -337,7 +347,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
         collapsed ? 'w-[min(18rem,calc(100%-1.5rem))]' : 'w-[min(26rem,calc(100%-1.5rem))]',
         className,
       )}
-      aria-label="Co-company channel"
+      aria-label="Office company channel"
     >
       <div
         className={cx(
@@ -346,7 +356,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
         )}
       >
         <h2 className="font-mono text-[11px] font-semibold tracking-wide text-ink-200 uppercase">
-          Co-company channel
+          Office company channel
         </h2>
         <div className="flex items-center gap-1.5">
           <span
@@ -362,8 +372,8 @@ export function OfficeChat({ className }: OfficeChatProps) {
             onClick={toggleCollapsed}
             className="rounded border border-ink-700 px-1.5 py-0.5 font-mono text-[10px] text-ink-300 uppercase hover:border-ink-500 hover:text-ink-100"
             aria-expanded={!collapsed}
-            aria-controls="cocompany-chat-body"
-            title={collapsed ? 'Expand co-company channel' : 'Collapse co-company channel'}
+            aria-controls="company-chat-body"
+            title={collapsed ? 'Expand company channel' : 'Collapse company channel'}
           >
             {collapsed ? 'Expand' : 'Collapse'}
           </button>
@@ -375,7 +385,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
           {workMode === 'doodat' ? 'doodat.ai' : ws ? 'repo locked' : 'no workspace'} · {messages.length} msgs · Chief of Staff
         </p>
       ) : (
-      <div id="cocompany-chat-body">
+      <div id="company-chat-body">
       <div className="space-y-1.5 border-b border-ink-800 px-3 py-2">
         <label className="block font-mono text-[10px] tracking-wide text-ink-400 uppercase" htmlFor="chat-model">
           {t('app.task.model')}

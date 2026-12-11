@@ -65,6 +65,8 @@ export interface SpeechBubble {
   face: string;
   text: string;
   color: string;
+  /** Per-message emote chosen by the speaker — floats above the 3D character. */
+  emote?: string;
   until: number;
 }
 
@@ -252,14 +254,22 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
     set((s) => {
       const text = bubble.text.slice(0, 160);
       const until = Date.now() + (bubble.ttlMs ?? 8_000);
+      const emote = bubble.emote;
       const prev = s.speechByKey[agentKey];
-      if (prev && prev.face === bubble.face && prev.text === text && prev.color === bubble.color && prev.until >= until - 500) {
+      if (
+        prev &&
+        prev.face === bubble.face &&
+        prev.text === text &&
+        prev.color === bubble.color &&
+        prev.emote === emote &&
+        prev.until >= until - 500
+      ) {
         return s;
       }
       return {
         speechByKey: {
           ...s.speechByKey,
-          [agentKey]: { face: bubble.face, text, color: bubble.color, until },
+          [agentKey]: { face: bubble.face, text, color: bubble.color, emote, until },
         },
       };
     }),
