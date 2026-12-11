@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { OfficeEngine } from '../../shared/engine.ts';
+import { runDelegateTask } from './delegate.ts';
 import { detectOllama, type OllamaDetectResult } from './detect.ts';
 import { runAgentLoop, type AgentLoopResult } from './loop.ts';
 import { AgentPool, inferSpecialty, type PoolAgent } from './pool.ts';
@@ -39,7 +40,7 @@ export interface LocalAgentStatus {
   activeTaskId: string | null;
   last?: TaskRecord;
   tasks: Record<string, TaskRecord>;
-  /** Persistent CrewAI-style specialists (Nyx / Mira / Pax). */
+  /** Persistent CrewAI-style specialists (Coder / Watcher / Reviewer). */
   pool: PoolAgent[];
   /** LookAtMyQuant / lamq is a separate runtime — not selectable until a dedicated adapter exists. */
   runtimes: {
@@ -234,7 +235,24 @@ export class LocalAgentRunner {
         agentName: agent.name,
         agentRole: agent.roleLabel,
         sessionId: agent.id,
+        depth: 0,
         onProgress: (event, detail) => this.appendProgress(rec, event, detail),
+        onDelegate: (args) =>
+          runDelegateTask(
+            {
+              engine: this.engine,
+              pool: this.pool,
+              parentSessionId: agent.id,
+              parentAgentId: agent.id,
+              parentName: agent.name,
+              baseUrl,
+              model,
+              workspaceRoot: this.workspaceRoot,
+              projectName: 'workspace',
+              onProgress: (event, detail) => this.appendProgress(rec, event, detail),
+            },
+            args,
+          ),
       });
       rec.result = result;
       rec.phase = result.ok ? 'done' : 'error';

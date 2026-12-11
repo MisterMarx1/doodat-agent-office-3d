@@ -67,8 +67,8 @@ export type EngineChange =
 
 export type EngineListener = (change: EngineChange) => void;
 
-/** Tools that launch subagents in Claude Code ("Task" was the legacy name of "Agent"). */
-const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
+/** Tools that launch subagents (Claude Code Agent/Task + local Ollama delegate_task). */
+const SUBAGENT_TOOLS = new Set(['Agent', 'Task', 'delegate_task']);
 
 const WAITING_NOTIFICATIONS = new Set([
   'permission_prompt',

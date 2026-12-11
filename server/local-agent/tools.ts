@@ -6,7 +6,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-export const TOOL_DEFS = [
+/** Workspace tools only (no delegation). Used by nested sub-agent loops. */
+export const WORKSPACE_TOOL_DEFS = [
   {
     type: 'function',
     function: {
@@ -84,6 +85,37 @@ export const TOOL_DEFS = [
     },
   },
 ] as const;
+
+/** LangGraph / CrewAI-style: parent invokes a child as a tool and gets the result back. */
+export const DELEGATE_TASK_DEF = {
+  type: 'function',
+  function: {
+    name: 'delegate_task',
+    description:
+      'Hand a sub-task to another specialist (Coder, Watcher, or Reviewer) or a temporary helper. ' +
+      'Use when the work needs a different role. Returns their summary when they finish.',
+    parameters: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'Clear instructions for the sub-agent' },
+        specialty: {
+          type: 'string',
+          description: 'Preferred specialist: coder | watcher | reviewer | general',
+          enum: ['coder', 'watcher', 'reviewer', 'general'],
+        },
+      },
+      required: ['task'],
+    },
+  },
+} as const;
+
+/** Full tool list for top-level pool agents (includes delegation). */
+export const TOOL_DEFS = [...WORKSPACE_TOOL_DEFS, DELEGATE_TASK_DEF] as const;
+
+/** Tools available at a given delegation depth (depth≥1 cannot re-delegate). */
+export function toolDefsForDepth(depth: number): readonly (typeof WORKSPACE_TOOL_DEFS)[number][] | typeof TOOL_DEFS {
+  return depth > 0 ? WORKSPACE_TOOL_DEFS : TOOL_DEFS;
+}
 
 function safeResolve(workspaceRoot: string, rel: string): string {
   const root = path.resolve(workspaceRoot);

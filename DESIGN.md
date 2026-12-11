@@ -77,15 +77,18 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 - One Ollama loop still runs per task; the runner rejects enqueue when **no idle** member exists (no unbounded spawn).
 - On completion the member returns to **idle** and stays in the scene (`done` → `available` via engine tick). No despawn-on-finish.
 
-### Phase 2 — sub-agent spawning (design only)
+### Phase 2 — sub-agent spawning (implemented)
 
-- Add a `delegate_task` tool on the active agent (LangGraph “subagent as tool” / Swarm handoff).
-- Parent stays busy; child is either an idle pool member or an ephemeral subagent session (`parentKey` already exists in the engine).
-- Child result returns as the tool observation into the parent’s message list (CrewAI `DelegateWorkTool` pattern).
-- 3D: reuse engine subagent figures (smaller / linked); optional handoff flash on desk change — no new renderer required for the first cut.
+**Chosen pattern (OSS):** LangGraph **subagents-as-tools** + CrewAI **`DelegateWorkTool`** / VoltAgent `delegate_task` — one tool, child runs nested, result returns as the tool observation. OpenAI Swarm **handoffs** (full conversation transfer) skipped: wrong fit for “do this sub-task and report back.” Did **not** vendor CrewAI/LangGraph/Swarm runtimes (Python or heavy graph stacks); thin local adapter in `server/local-agent/delegate.ts`.
+
+- Top-level pool agents get a `delegate_task` tool (`tools.ts`); nested depth ≥1 cannot re-delegate.
+- Prefer an **idle pool peer** (exclude self); else spawn an **ephemeral** OfficeEngine subagent (`subagent.start` / `stop`, `parentKey`).
+- Parent stays on `delegate_task` while the child loop runs; child summary is fed back into the parent’s messages.
+- Engine treats `delegate_task` like Claude Code `Agent`/`Task` for pending-subagent linking (`shared/engine.ts`).
+- 3D: pool peers reuse existing desks; ephemeral helpers use existing smaller subagent figures.
 
 ### Visual goals (later polish)
 
 - Distinct names/colors already come from pool seed + engine color picker.
 - Sub-agents: linked figures via existing `parentKey`.
-- Task handoff: short state flash (`waiting` on parent while child `working`) once phase 2 lands.
+- Optional handoff flash (`waiting` on parent while child `working`) — parent already shows mid-tool working.

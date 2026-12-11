@@ -1,11 +1,13 @@
 /**
  * Live Ollama agent loop: task → model → tools → feed results → finish.
  * Emits NormalizedEvents into OfficeEngine so the 3D office updates in real time.
+ *
+ * Phase 2: top-level agents may call `delegate_task` (LangGraph subagent-as-tool).
  */
 import type { OfficeEngine } from '../../shared/engine.ts';
 import type { NormalizedEvent } from '../../shared/protocol.ts';
 import { ollamaInferenceOptions } from './ollama-options.ts';
-import { TOOL_DEFS, readDesignMd, runTool } from './tools.ts';
+import { readDesignMd, runTool, toolDefsForDepth } from './tools.ts';
 
 export interface AgentLoopOptions {
   baseUrl: string;
@@ -13,13 +15,28 @@ export interface AgentLoopOptions {
   workspaceRoot: string;
   projectName?: string;
   sessionId?: string;
+  /** When set, events attach to an OfficeEngine subagent under this session. */
+  agentId?: string;
   agentName?: string;
   /** Display role / specialty label for the office character. */
   agentRole?: string;
+  agentType?: string;
   maxRounds?: number;
+  /** Delegation depth; ≥1 disables further delegate_task. */
+  depth?: number;
+  /** Skip session.start (pool already seeded / subagent already started). */
+  skipSessionStart?: boolean;
   onEvent?: (ev: NormalizedEvent) => void;
   /** Progress sink for server logs + task status API / UI. */
   onProgress?: (event: string, detail?: string) => void;
+  /**
+   * LangGraph-style subagent-as-tool handler. Required for depth 0 when the model
+   * calls delegate_task; nested loops omit the tool entirely.
+   */
+  onDelegate?: (args: {
+    task: string;
+    specialty?: string;
+  }) => Promise<{ ok: boolean; result: string }>;
 }
 
 export interface AgentLoopResult {
@@ -58,10 +75,12 @@ function baseEv(
     kind,
     ts: Date.now(),
     sessionId,
+    agentId: opts.agentId,
+    agentType: opts.agentType,
     projectPath: opts.workspaceRoot,
     projectName: opts.projectName || 'workspace',
     model: opts.model,
-    agentName: opts.agentName || 'Nyx',
+    agentName: opts.agentName || 'Agent',
     agentRole: opts.agentRole || 'Ollama · local agent',
     ...extra,
   };
@@ -73,6 +92,7 @@ async function chat(
   baseUrl: string,
   model: string,
   messages: ChatMessage[],
+  tools: unknown[],
   progress?: (event: string, detail?: string) => void,
 ): Promise<ChatMessage> {
   const ctrl = new AbortController();
@@ -87,7 +107,7 @@ async function chat(
       body: JSON.stringify({
         model,
         messages,
-        tools: TOOL_DEFS,
+        tools,
         stream: false,
         options: ollamaInferenceOptions(),
       }),
@@ -99,10 +119,10 @@ async function chat(
     const data = (await res.json()) as { message?: ChatMessage };
     if (!data.message) throw new Error('Ollama returned no message');
     const ms = Date.now() - started;
-    const tools = data.message.tool_calls?.length ?? 0;
+    const toolCount = data.message.tool_calls?.length ?? 0;
     progress?.(
       'chat.end',
-      `${ms}ms tools=${tools} contentChars=${(data.message.content || '').length}`,
+      `${ms}ms tools=${toolCount} contentChars=${(data.message.content || '').length}`,
     );
     return data.message;
   } catch (err) {
@@ -162,12 +182,16 @@ function heuristicTools(
 
 export async function runAgentLoop(engine: OfficeEngine, task: string, opts: AgentLoopOptions): Promise<AgentLoopResult> {
   const sessionId = opts.sessionId || `ollama-${Date.now().toString(36)}`;
-  const maxRounds = opts.maxRounds ?? 8;
+  const depth = opts.depth ?? 0;
+  const maxRounds = opts.maxRounds ?? (depth > 0 ? 5 : 8);
+  const tools = [...toolDefsForDepth(depth)];
   const push = (ev: NormalizedEvent) => emit(engine, opts.onEvent, ev);
   const progress = (event: string, detail?: string) => opts.onProgress?.(event, detail);
 
-  progress('loop.start', `task=${task.slice(0, 80)}`);
-  push(baseEv(opts, sessionId, 'session.start', { reason: 'startup', detail: 'Ollama agent online' }));
+  progress('loop.start', `depth=${depth} task=${task.slice(0, 80)}`);
+  if (!opts.skipSessionStart) {
+    push(baseEv(opts, sessionId, 'session.start', { reason: 'startup', detail: 'Ollama agent online' }));
+  }
   push(baseEv(opts, sessionId, 'prompt.submit', { detail: task.slice(0, 100) }));
 
   const designMd = (await readDesignMd(opts.workspaceRoot)).trim().slice(0, 6_000);
@@ -175,6 +199,9 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
     'You are a coding agent working inside a sandboxed workspace.',
     'Always use tools — never only describe the plan. Prefer write_file for creating deliverables.',
     'When finished, call finish_task with a short summary. Do not ask the user questions — act.',
+    depth === 0
+      ? 'You may call delegate_task to hand a sub-task to Coder, Watcher, Reviewer, or a temporary helper when another role is a better fit. Pass a clear task string.'
+      : 'You are a sub-agent: complete the assigned sub-task with workspace tools only (no further delegation).',
     designMd
       ? 'If the task involves UI, CSS, or landing pages, follow DESIGN.md in the workspace (tokens and rules below). Do not invent a new palette.'
       : '',
@@ -195,7 +222,7 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
       progress('round.start', `round=${rounds}/${maxRounds}`);
       push(baseEv(opts, sessionId, 'tool.start', { toolName: 'Think', toolUseId: `think-${i}`, detail: `round ${rounds}` }));
 
-      const assistant = await chat(opts.baseUrl, opts.model, messages, progress);
+      const assistant = await chat(opts.baseUrl, opts.model, messages, tools, progress);
       messages.push({
         role: 'assistant',
         content: assistant.content || '',
@@ -224,7 +251,7 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
         summary = (assistant.content || '').trim().slice(0, 500) || 'Agent finished without tools.';
         progress('loop.done', `no_tools summary=${summary.slice(0, 80)}`);
         push(baseEv(opts, sessionId, 'turn.stop', { detail: summary.slice(0, 120) }));
-        push(baseEv(opts, sessionId, 'task.completed', { detail: summary.slice(0, 120) }));
+        if (depth === 0) push(baseEv(opts, sessionId, 'task.completed', { detail: summary.slice(0, 120) }));
         return { ok: true, sessionId, model: opts.model, summary, rounds };
       }
 
@@ -234,16 +261,43 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
       for (const call of calls) {
         progress(
           'tool.exec',
-          call.name === 'write_file' ? `${call.name} path=${String(call.args.path || '')}` : call.name,
+          call.name === 'write_file'
+            ? `${call.name} path=${String(call.args.path || '')}`
+            : call.name === 'delegate_task'
+              ? `${call.name} → ${String(call.args.task || '').slice(0, 60)}`
+              : call.name,
         );
         push(
           baseEv(opts, sessionId, 'tool.start', {
             toolName: call.name,
             toolUseId: call.id,
-            detail: call.name === 'write_file' ? String(call.args.path || '').slice(0, 80) : undefined,
+            detail:
+              call.name === 'write_file'
+                ? String(call.args.path || '').slice(0, 80)
+                : call.name === 'delegate_task'
+                  ? String(call.args.task || '').slice(0, 80)
+                  : undefined,
+            subagentType:
+              call.name === 'delegate_task'
+                ? String(call.args.specialty || inferSpecialtyHint(String(call.args.task || '')))
+                : undefined,
           }),
         );
-        const result = await runTool(opts.workspaceRoot, call.name, call.args);
+
+        let result: { ok: boolean; result: string; done?: boolean; summary?: string };
+        if (call.name === 'delegate_task') {
+          if (!opts.onDelegate || depth > 0) {
+            result = { ok: false, result: 'delegate_task is not available in this context' };
+          } else {
+            result = await opts.onDelegate({
+              task: String(call.args.task || ''),
+              specialty: call.args.specialty ? String(call.args.specialty) : undefined,
+            });
+          }
+        } else {
+          result = await runTool(opts.workspaceRoot, call.name, call.args);
+        }
+
         progress(result.ok ? 'tool.ok' : 'tool.err', `${call.name}: ${result.result.slice(0, 100)}`);
         push(
           baseEv(opts, sessionId, result.ok ? 'tool.end' : 'tool.error', {
@@ -267,7 +321,7 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
       if (finished) {
         progress('loop.done', summary.slice(0, 120));
         push(baseEv(opts, sessionId, 'turn.stop', { detail: summary.slice(0, 120) }));
-        push(baseEv(opts, sessionId, 'task.completed', { detail: summary.slice(0, 120) }));
+        if (depth === 0) push(baseEv(opts, sessionId, 'task.completed', { detail: summary.slice(0, 120) }));
         return { ok: true, sessionId, model: opts.model, summary, rounds };
       }
     }
@@ -282,4 +336,12 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
     push(baseEv(opts, sessionId, 'turn.error', { errorKind: 'ollama_error', detail: msg.slice(0, 100) }));
     return { ok: false, sessionId, model: opts.model, summary: '', rounds, error: msg };
   }
+}
+
+function inferSpecialtyHint(task: string): string {
+  const t = task.toLowerCase();
+  if (/\b(review|critique|lint|audit|check|verify|qa|validate)\b/.test(t)) return 'reviewer';
+  if (/\b(watch|monitor|observe|status|list files)\b/.test(t)) return 'watcher';
+  if (/\b(write|create|implement|fix|code|edit|refactor|build)\b/.test(t)) return 'coder';
+  return 'general';
 }

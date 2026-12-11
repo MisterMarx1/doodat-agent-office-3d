@@ -88,9 +88,12 @@ export class AgentPool {
   /**
    * Pick an idle agent: prefer matching specialty, then coder/general, then any idle.
    * Returns null if every member is busy.
+   * @param excludeId — skip this member (parent cannot delegate to itself).
    */
-  acquire(preferred: AgentSpecialty, taskId: string): PoolAgent | null {
-    const idle = [...this.members.values()].filter((m) => m.status === 'idle');
+  acquire(preferred: AgentSpecialty, taskId: string, excludeId?: string): PoolAgent | null {
+    const idle = [...this.members.values()].filter(
+      (m) => m.status === 'idle' && (!excludeId || m.id !== excludeId),
+    );
     if (!idle.length) return null;
 
     const rank = (m: PoolAgent): number => {
