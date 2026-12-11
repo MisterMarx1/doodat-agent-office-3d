@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { resolveInitialWorkspace } from '../server/app.ts';
 import { buildJobMarkdown } from '../server/local-agent/job-description.ts';
-import { chooseEmote, OfficeChat, qualityGate } from '../server/local-agent/office-chat.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  appendChannelMessage,
+  readChannelLog,
+  resolveChannelLogPath,
+  toChannelLogRecord,
+} from '../server/local-agent/company-channel-log.ts';
+import {
+  chooseEmote,
+  GROK_BUILD_RELAY,
+  isFaceEmote,
+  OfficeChat,
+  qualityGate,
+  SPEAK_EMOTES,
+} from '../server/local-agent/office-chat.ts';
 import {
   AgentPool,
   CSUITE_SPECIALTIES,
@@ -129,11 +145,17 @@ describe('company channel ambient banter + emotes', () => {
     };
   }
 
-  it('chooseEmote returns a non-empty glyph (no fixed role map)', () => {
-    const a = chooseEmote('hello');
-    const b = chooseEmote('Done — shipped the fix');
-    expect(a.length).toBeGreaterThan(0);
-    expect(b.length).toBeGreaterThan(0);
+  it('chooseEmote returns a face-only glyph from the shared palette', () => {
+    expect(SPEAK_EMOTES.length).toBeGreaterThan(10);
+    for (const e of SPEAK_EMOTES) expect(isFaceEmote(e)).toBe(true);
+    for (let i = 0; i < 40; i++) {
+      const e = chooseEmote(i % 2 === 0 ? 'hello' : 'Done — shipped the fix');
+      expect(isFaceEmote(e)).toBe(true);
+    }
+    // Non-face glyphs must never be treated as valid speak emotes.
+    expect(isFaceEmote('🚀')).toBe(false);
+    expect(isFaceEmote('👍')).toBe(false);
+    expect(isFaceEmote('☕')).toBe(false);
   });
 
   it('ambient banter posts with emote even when workspace is empty', () => {
@@ -166,6 +188,67 @@ describe('company channel ambient banter + emotes', () => {
     expect(msg).not.toBeNull();
     // Ambient path never calls qualityGate; empty/short banter still posts.
     expect(msg!.kind).toBe('say');
+  });
+
+  it('founder message requires Matthew permission and marks Grok Build relay', async () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner());
+    chat.stopAmbientBanter();
+    const denied = await chat.postFounderMessage('Ship the landing copy', { matthewPermission: false });
+    expect(denied.ok).toBe(false);
+    expect(denied.error).toBe('matthew_permission_required');
+
+    const ok = await chat.postFounderMessage('Ship the landing copy', {
+      matthewPermission: true,
+      forceTask: true,
+    });
+    expect(ok.ok).toBe(true);
+    const founder = ok.messages.find((m) => m.fromId === 'matthew');
+    expect(founder).toBeTruthy();
+    expect(founder!.from).toBe('Founder & CEO');
+    expect(founder!.relayVia).toBe(GROK_BUILD_RELAY.via);
+    expect(founder!.relayLabel).toBe(GROK_BUILD_RELAY.label);
+    expect(founder!.tags).toContain('founder');
+    expect(founder!.emote && isFaceEmote(founder!.emote)).toBe(true);
+    const cos = ok.messages.find((m) => m.fromId === 'pool-cos' && m.text.includes('via'));
+    expect(cos?.text).toMatch(/Matthew via Grok Build/i);
+  });
+});
+
+describe('company channel append-only log', () => {
+  it('writes author + relay as separate fields and never truncates', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'office-channel-log-'));
+    const msg = {
+      id: 'chat-test-1',
+      ts: Date.now(),
+      kind: 'say' as const,
+      channel: 'office' as const,
+      tags: ['founder', 'banter'],
+      from: 'Founder & CEO',
+      fromId: 'matthew',
+      text: 'Lock C:\\coding\\other-project',
+      face: '🧐',
+      color: '#E8C547',
+      emote: '😊',
+      relayVia: GROK_BUILD_RELAY.via,
+      relayLabel: GROK_BUILD_RELAY.label,
+    };
+    const file = await appendChannelMessage(msg, dir, dir);
+    expect(file).toBe(resolveChannelLogPath(dir, dir));
+    await appendChannelMessage({ ...msg, id: 'chat-test-2', text: 'Second line' }, dir, dir);
+    const { records } = await readChannelLog(dir, dir, 50);
+    expect(records).toHaveLength(2);
+    expect(records[0]!.author).toEqual({ id: 'matthew', name: 'Founder & CEO' });
+    expect(records[0]!.relay).toEqual({ via: 'grok-build', label: 'Grok Build' });
+    expect(records[0]!.emote).toBe('😊');
+    expect(toChannelLogRecord(msg).relay?.via).toBe('grok-build');
+    const raw = fs.readFileSync(file, 'utf8');
+    expect(raw.trim().split('\n')).toHaveLength(2);
+  });
+
+  it('falls back to repo logs/ when workspace is empty', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'office-repo-'));
+    expect(resolveChannelLogPath(null, repo)).toBe(path.join(repo, 'logs', 'company-channel.jsonl'));
   });
 });
 

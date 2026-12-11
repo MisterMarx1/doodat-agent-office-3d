@@ -328,6 +328,108 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       sendJson(res, result.ok ? 200 : 429, result);
       return;
     }
+    if (pathname === '/api/local-agent/chat/history') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD' });
+      }
+      let limit = 500;
+      try {
+        const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+        const q = Number(u.searchParams.get('limit'));
+        if (Number.isFinite(q) && q > 0) limit = Math.min(5_000, Math.floor(q));
+      } catch {
+        /* default */
+      }
+      const history = await localAgent.chat.listHistory(limit);
+      sendJson(res, 200, {
+        channel: 'office',
+        workspace: localAgent.getWorkspace(),
+        path: history.path,
+        records: history.records,
+      });
+      return;
+    }
+    if (pathname === '/api/local-agent/whispers') {
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        sendJson(res, 200, { whispers: localAgent.chat.listWhispers(100) });
+        return;
+      }
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD, POST' });
+      if (!isJsonContentType(headerValue(req.headers['content-type']))) {
+        return sendError(res, 415, 'unsupported_media_type');
+      }
+      const body = await readBody(req, MAX_BODY_BYTES);
+      if (!body.ok) {
+        if (body.reason === 'too_large') sendError(res, 413, 'payload_too_large', { Connection: 'close' });
+        else res.destroy();
+        return;
+      }
+      let parsed: {
+        fromId?: string;
+        toId?: string;
+        text?: string;
+        mode?: 'soft' | 'blocking';
+        taskSummary?: string;
+        context?: string;
+      };
+      try {
+        parsed = JSON.parse(body.body.toString('utf8')) as typeof parsed;
+      } catch {
+        return sendError(res, 400, 'invalid_json');
+      }
+      const result = localAgent.chat.postWhisper({
+        fromId: typeof parsed.fromId === 'string' ? parsed.fromId : 'matthew',
+        toId: typeof parsed.toId === 'string' ? parsed.toId : '',
+        text: typeof parsed.text === 'string' ? parsed.text : '',
+        mode: parsed.mode === 'blocking' ? 'blocking' : 'soft',
+        taskSummary: typeof parsed.taskSummary === 'string' ? parsed.taskSummary : undefined,
+        context: typeof parsed.context === 'string' ? parsed.context : undefined,
+      });
+      sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+    if (pathname === '/api/local-agent/founder-message') {
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'POST' });
+      if (!isJsonContentType(headerValue(req.headers['content-type']))) {
+        return sendError(res, 415, 'unsupported_media_type');
+      }
+      const body = await readBody(req, MAX_BODY_BYTES);
+      if (!body.ok) {
+        if (body.reason === 'too_large') sendError(res, 413, 'payload_too_large', { Connection: 'close' });
+        else res.destroy();
+        return;
+      }
+      let parsed: {
+        text?: string;
+        model?: string;
+        forceTask?: boolean;
+        matthewPermission?: boolean;
+      };
+      try {
+        parsed = JSON.parse(body.body.toString('utf8')) as typeof parsed;
+      } catch {
+        return sendError(res, 400, 'invalid_json');
+      }
+      if (parsed.matthewPermission !== true) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'matthew_permission_required',
+          messages: [],
+        });
+        return;
+      }
+      const text = typeof parsed.text === 'string' ? parsed.text : '';
+      const model = typeof parsed.model === 'string' ? parsed.model : undefined;
+      const forceTask = Boolean(parsed.forceTask);
+      const result = await localAgent.chat.postFounderMessage(text, {
+        matthewPermission: true,
+        model,
+        forceTask,
+      });
+      const status = result.ok ? 200 : result.error === 'slow_down' ? 429 : 400;
+      sendJson(res, status, result);
+      return;
+    }
     if (pathname === '/api/local-agent/task') {
       if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'POST' });
       if (!isJsonContentType(headerValue(req.headers['content-type']))) {

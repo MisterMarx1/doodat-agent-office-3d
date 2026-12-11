@@ -98,9 +98,9 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
   - **CHRO** — wellbeing / side-chat guard
 - **Hands-on specialists:** Coder · Watcher · Reviewer (still routed by CoS for file/ops work).
 
-**Workspace:** default is **none**. `AGENT_OFFICE_WORKSPACE` / `startServer({ agentWorkspace })` seed a fallback lock. CoS infers set/clear from **plain chat** (no slash syntax). Locked path applies to all agents until changed. Chalkboard lower line shows the active path (green+white header stays).
+**Workspace:** default is **none**. `AGENT_OFFICE_WORKSPACE` / `startServer({ agentWorkspace })` seed a fallback lock. CoS infers set/clear from **plain chat** (no slash syntax). Locked path applies to all agents until changed. **Matt's Mission Control** chalkboard (`textures.ts` / `WallDecor`): fixed green+white header **Matt's Mission Control** (never the folder name); muted gray line below shows the locked repo **basename** (e.g. `other-project`) or `no workspace` when unset. Doodat mode still swaps the whole board for the LED TV.
 
-**Doodat mode:** CoS infers `doodat.ai` / “doodat mode” from plain chat → live-site work. Chalkboard hides; animated LED TV shows https://doodat.ai. Workspace path does not apply until back to local-repo mode.
+**Doodat mode:** CoS infers `doodat.ai` / “doodat mode” from plain chat → live-site work. Mission Control chalkboard hides; animated LED TV shows https://doodat.ai. Workspace path does not apply until back to local-repo mode.
 
 **Job descriptions:** `agents/<id>/JOB.md` generated at workspace start from pool + tools + hierarchy (`job-description.ts`) — not hand-written; regenerated when sources change.
 
@@ -108,7 +108,10 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 
 - Single shipped channel id `office`; every message has `tags` (`task` | `banter` | …) so we can split later without a rewrite.
 - Matthew → CoS only. Workers never post raw; CoS **quality-gates** task drafts, requests fixes on fail, and on pass relays **as the worker** in the channel. Freeform / ambient banter is **not** quality-gated and is **not** blocked by empty workspace or doodat mode.
-- Ambient banter ticker posts occasional idle crew lines into the channel; each speak chooses a per-message `emote` (chat name + floating 3D glyph) — not a fixed role map.
+- Ambient banter ticker posts occasional idle crew lines into the channel; each speak chooses a per-message **face-only** `emote` (chat name + floating 3D glyph) — not a fixed role map; no objects/symbols.
+- **Founder dispatch:** `POST /api/local-agent/founder-message` lets Grok Build post as Matthew only with `matthewPermission: true`. Author stays Matthew; `relayVia` / `relayLabel` mark “via Grok Build” in chat, speech bubbles, CoS triage, and logs.
+- **Append-only log:** every channel push → `company-channel.jsonl` in the locked workspace root, or `<repo>/logs/` when none. Never truncated. History button in the chat panel loads it via `GET /api/local-agent/chat/history`.
+- **WoW-style mentions + whispers:** agent names in channel text are colored links that open a whisper. Whispers are private (`POST /api/local-agent/whispers`) — not in the public scroll. Soft (default) = mid-task context (factor in, resume; no hard abort, no wait-for-done). Blocking = any **superior** may pause a subordinate; work is **not** drafted and **not** restarted — an escalation report goes to the blocker’s superior (chain prepared to Founder & CEO); each level decides reassign / coach / absorb / pass_up (`hierarchy.ts`).
 - Idle desk agents mostly stay near desks (labels readable) with short tethered lounge roams; overflow agents free-wander.
 - UI absorbs former TaskIntake: model pick, crew chips, progress, run-after-typing, Ollama badge; panel can collapse to a bar (persisted in `localStorage`).
 

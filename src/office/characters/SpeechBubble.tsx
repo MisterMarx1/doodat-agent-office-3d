@@ -101,7 +101,15 @@ export function SpeechBubble({ agentKey, sim, y }: Props) {
 
     const wrap = document.createElement('div');
     wrap.className =
-      'flex max-w-[14rem] items-start gap-1.5 rounded-lg border border-white/15 bg-ink-900/90 px-2 py-1.5 text-[11px] leading-snug text-ink-100 shadow-lg backdrop-blur-sm';
+      'flex max-w-[14rem] flex-col gap-0.5 rounded-lg border border-white/15 bg-ink-900/90 px-2 py-1.5 text-[11px] leading-snug text-ink-100 shadow-lg backdrop-blur-sm';
+    if (bubble.viaLabel) {
+      const via = document.createElement('span');
+      via.textContent = `via ${bubble.viaLabel}`;
+      via.className = 'font-mono text-[9px] uppercase tracking-wide text-ink-400';
+      wrap.appendChild(via);
+    }
+    const row = document.createElement('div');
+    row.className = 'flex items-start gap-1.5';
     const face = document.createElement('span');
     face.textContent = bubble.face;
     face.className = 'shrink-0 text-sm';
@@ -109,8 +117,9 @@ export function SpeechBubble({ agentKey, sim, y }: Props) {
     body.textContent = bubble.text;
     body.style.borderLeft = `2px solid ${bubble.color}`;
     body.className = 'pl-1.5';
-    wrap.appendChild(face);
-    wrap.appendChild(body);
+    row.appendChild(face);
+    row.appendChild(body);
+    wrap.appendChild(row);
     stack.appendChild(wrap);
     node.appendChild(stack);
 

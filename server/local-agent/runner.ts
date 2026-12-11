@@ -8,6 +8,7 @@ import { OfficeChat } from './office-chat.ts';
 import { AgentPool, inferSpecialty, isCsuiteSpecialty, type PoolAgent } from './pool.ts';
 import { detectLookAtMyQuant, type LamqDetectResult } from './runtimes/lookatmyquant.ts';
 import { ensureWorkspace } from './tools.ts';
+import { WhisperInbox, type PendingWhisper } from './whisper-inbox.ts';
 import type { WorkMode } from './work-mode.ts';
 
 export type TaskPhase = 'queued' | 'running' | 'done' | 'error';
@@ -62,6 +63,7 @@ export class LocalAgentRunner {
   private workMode: WorkMode = 'repo';
   private readonly pool = new AgentPool();
   readonly chat: OfficeChat;
+  readonly whispers = new WhisperInbox();
   private detectCache: OllamaDetectResult | null = null;
   private lamqCache: LamqDetectResult | null = null;
   private activeTaskId: string | null = null;
@@ -81,7 +83,23 @@ export class LocalAgentRunner {
       getWorkspace: () => this.getWorkspace(),
       setWorkMode: (m) => this.setWorkMode(m),
       getWorkMode: () => this.getWorkMode(),
+      deliverWhisper: (w) => this.deliverWhisper(w),
+      addressBlockingWhisper: (agentId, whisperId) => this.whispers.clearBlocking(agentId, whisperId),
     });
+  }
+
+  /**
+   * Soft → inbox for mid-task context. Blocking → pause + escalate upward
+   * (no draft, no restart). Returns escalation report when blocking.
+   */
+  deliverWhisper(w: PendingWhisper) {
+    // Attach active task summary for escalation when missing.
+    if (w.mode === 'blocking' && !w.taskSummary) {
+      const busy = this.pool.list().find((m) => m.id === w.toId);
+      const task = busy?.currentTaskId ? this.tasks.get(busy.currentTaskId) : undefined;
+      w = { ...w, taskSummary: task?.task?.slice(0, 200) ?? this.last?.task?.slice(0, 200) };
+    }
+    return this.whispers.deliver(w);
   }
 
   getWorkspace(): string | null {

@@ -3,7 +3,7 @@
  * model pick, crew status, progress, run-after-typing, Ollama badge, preferred model.
  * Messages go to Chief of Staff; workspace lock + task routing happen server-side.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../i18n/index.ts';
 import { useOfficeStore } from '../state/store.ts';
 import { cx } from './ui.tsx';
@@ -71,9 +71,25 @@ interface ChatMessage {
   text: string;
   face: string;
   color: string;
-  /** Per-message speaker-chosen emote (chat + 3D float). */
+  /** Per-message speaker-chosen face emote (chat + 3D float). */
   emote?: string;
+  /** Relay source when author did not type directly (e.g. grok-build). */
+  relayVia?: string;
+  relayLabel?: string;
   assignTo?: string;
+}
+
+interface HistoryRecord {
+  id: string;
+  ts: number;
+  iso: string;
+  kind: string;
+  author: { id: string; name: string };
+  relay: { via: string; label: string } | null;
+  text: string;
+  emote: string | null;
+  face: string;
+  color: string;
 }
 
 interface OfficeChatProps {
@@ -133,16 +149,103 @@ function agentKeyFor(fromId: string): string {
   return `ollama:${fromId}`;
 }
 
-const ChatRow = memo(function ChatRow({ m }: { m: ChatMessage }) {
+function formatChatTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+/** WoW-style name mentions — longest names first. */
+const MENTION_TARGETS: ReadonlyArray<{ id: string; name: string; color: string }> = [
+  { id: 'pool-ceo', name: 'Founder & CEO', color: '#E8C547' },
+  { id: 'pool-cos', name: 'Chief of Staff', color: '#A78BFA' },
+  { id: 'matthew', name: 'Matthew', color: '#E8C547' },
+  { id: 'pool-reviewer', name: 'Reviewer', color: '#7FB8FF' },
+  { id: 'pool-watcher', name: 'Watcher', color: '#FFB36B' },
+  { id: 'pool-coder', name: 'Coder', color: '#6EE7D8' },
+  { id: 'pool-chro', name: 'CHRO', color: '#FBBF24' },
+  { id: 'pool-cmo', name: 'CMO', color: '#F472B6' },
+  { id: 'pool-cio', name: 'CIO', color: '#C084FC' },
+  { id: 'pool-cto', name: 'CTO', color: '#38BDF8' },
+  { id: 'pool-coo', name: 'COO', color: '#FB923C' },
+  { id: 'pool-cfo', name: 'CFO', color: '#34D399' },
+].sort((a, b) => b.name.length - a.name.length);
+
+function renderMentionText(
+  text: string,
+  onWhisper?: (agentId: string, name: string) => void,
+): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let rest = text;
+  let key = 0;
+  while (rest.length) {
+    let hit: { index: number; name: string; id: string; color: string } | null = null;
+    for (const t of MENTION_TARGETS) {
+      const idx = rest.toLowerCase().indexOf(t.name.toLowerCase());
+      if (idx >= 0 && (hit == null || idx < hit.index)) {
+        hit = { index: idx, name: rest.slice(idx, idx + t.name.length), id: t.id, color: t.color };
+      }
+    }
+    if (!hit) {
+      nodes.push(<span key={`t${key++}`}>{rest}</span>);
+      break;
+    }
+    if (hit.index > 0) nodes.push(<span key={`t${key++}`}>{rest.slice(0, hit.index)}</span>);
+    const target = hit;
+    nodes.push(
+      <button
+        key={`m${key++}`}
+        type="button"
+        className="mx-0.5 inline border-0 bg-transparent p-0 font-semibold underline decoration-dotted underline-offset-2 hover:brightness-110"
+        style={{ color: target.color }}
+        title={`Whisper ${target.name}`}
+        onClick={() => onWhisper?.(target.id, target.name)}
+      >
+        {target.name}
+      </button>,
+    );
+    rest = rest.slice(hit.index + hit.name.length);
+  }
+  return nodes;
+}
+
+const ChatRow = memo(function ChatRow({
+  m,
+  showTime = false,
+  onWhisper,
+}: {
+  m: ChatMessage;
+  showTime?: boolean;
+  onWhisper?: (agentId: string, name: string) => void;
+}) {
+  const via = m.relayLabel || (m.relayVia === 'grok-build' ? 'Grok Build' : m.relayVia);
   return (
     <li className="flex gap-2 text-[11px] leading-snug">
       <span className="shrink-0 text-sm" aria-hidden="true">
         {m.face}
       </span>
       <div className="min-w-0">
+        {showTime ? (
+          <span className="mr-1.5 font-mono text-[9px] text-ink-500">{formatChatTime(m.ts)}</span>
+        ) : null}
         <span className="font-mono text-[10px] font-semibold" style={{ color: m.color }}>
           {m.from}
         </span>
+        {via ? (
+          <span
+            className="ml-1 rounded border border-ink-600 px-1 py-px font-mono text-[9px] uppercase tracking-wide text-ink-400"
+            title={`Relayed via ${via}`}
+          >
+            via {via}
+          </span>
+        ) : null}
         {m.emote ? (
           <span className="ml-1 inline-block text-[12px] leading-none" aria-label={`emote ${m.emote}`} title="emote">
             {m.emote}
@@ -151,12 +254,28 @@ const ChatRow = memo(function ChatRow({ m }: { m: ChatMessage }) {
         {m.kind === 'emote' ? (
           <span className="text-ink-400 italic"> {m.text}</span>
         ) : (
-          <span className="text-ink-200"> {m.text}</span>
+          <span className="text-ink-200"> {renderMentionText(m.text, onWhisper)}</span>
         )}
       </div>
     </li>
   );
 });
+
+function historyToChatMessage(r: HistoryRecord): ChatMessage {
+  return {
+    id: r.id,
+    ts: r.ts,
+    kind: r.kind,
+    from: r.author.name,
+    fromId: r.author.id,
+    text: r.text,
+    face: r.face,
+    color: r.color,
+    emote: r.emote ?? undefined,
+    relayVia: r.relay?.via,
+    relayLabel: r.relay?.label,
+  };
+}
 
 export function OfficeChat({ className }: OfficeChatProps) {
   const t = useT();
@@ -171,7 +290,18 @@ export function OfficeChat({ className }: OfficeChatProps) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(() => readCollapsed());
+  const [panel, setPanel] = useState<'live' | 'history' | 'whispers'>('live');
+  const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const [historyPath, setHistoryPath] = useState<string | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [whispers, setWhispers] = useState<
+    Array<{ id: string; ts: number; from: string; to: string; text: string; mode: string; emote?: string }>
+  >([]);
+  const [whisperTarget, setWhisperTarget] = useState<{ id: string; name: string } | null>(null);
+  const [whisperDraft, setWhisperDraft] = useState('');
+  const [whisperMode, setWhisperMode] = useState<'soft' | 'blocking'>('soft');
   const logRef = useRef<HTMLDivElement>(null);
+  const historyRef = useRef<HTMLDivElement>(null);
   const seenSpeech = useRef(new Set<string>());
   const pollInflight = useRef(false);
   const messagesFp = useRef('');
@@ -236,6 +366,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
           text: m.text,
           color: m.color,
           emote: m.emote,
+          viaLabel: m.relayLabel || (m.relayVia === 'grok-build' ? 'Grok Build' : m.relayVia),
           ttlMs: m.kind === 'task' ? 12_000 : 8_000,
         });
       }
@@ -243,6 +374,68 @@ export function OfficeChat({ className }: OfficeChatProps) {
       /* offline */
     }
   }, [pushSpeech, setWorkspacePath, setWorkMode]);
+
+  const refreshHistory = useCallback(async () => {
+    setHistoryBusy(true);
+    try {
+      const r = await fetch('/api/local-agent/chat/history?limit=500');
+      if (!r.ok) return;
+      const body = (await r.json()) as { records?: HistoryRecord[]; path?: string };
+      setHistory(body.records ?? []);
+      setHistoryPath(typeof body.path === 'string' ? body.path : null);
+    } catch {
+      /* offline */
+    } finally {
+      setHistoryBusy(false);
+    }
+  }, []);
+
+  const refreshWhispers = useCallback(async () => {
+    try {
+      const r = await fetch('/api/local-agent/whispers');
+      if (!r.ok) return;
+      const body = (await r.json()) as { whispers?: typeof whispers };
+      setWhispers(body.whispers ?? []);
+    } catch {
+      /* offline */
+    }
+  }, []);
+
+  const openWhisperTo = useCallback((id: string, name: string) => {
+    setWhisperTarget({ id, name });
+    setPanel('whispers');
+    if (collapsed) {
+      setCollapsed(false);
+      writeCollapsed(false);
+    }
+    void refreshWhispers();
+  }, [collapsed, refreshWhispers]);
+
+  const sendWhisper = useCallback(async () => {
+    if (!whisperTarget || !whisperDraft.trim()) return;
+    try {
+      const r = await fetch('/api/local-agent/whispers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          fromId: 'matthew',
+          toId: whisperTarget.id,
+          text: whisperDraft.trim(),
+          mode: whisperMode,
+        }),
+      });
+      const body = (await r.json()) as { ok?: boolean; error?: string };
+      if (!r.ok || !body.ok) {
+        setErr(body.error || 'whisper_failed');
+        return;
+      }
+      setWhisperDraft('');
+      setErr(null);
+      await refreshWhispers();
+    } catch {
+      setErr('whisper_offline');
+    }
+  }, [whisperDraft, whisperMode, whisperTarget, refreshWhispers]);
 
   useEffect(() => {
     const poll = async () => {
@@ -340,6 +533,15 @@ export function OfficeChat({ className }: OfficeChatProps) {
     });
   };
 
+  const openHistory = () => {
+    setPanel('history');
+    if (collapsed) {
+      setCollapsed(false);
+      writeCollapsed(false);
+    }
+    void refreshHistory();
+  };
+
   return (
     <section
       className={cx(
@@ -367,6 +569,49 @@ export function OfficeChat({ className }: OfficeChatProps) {
           >
             {ollamaOk ? t('app.task.ollamaOk') : t('app.task.ollamaDown')}
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (panel === 'history') {
+                setPanel('live');
+                return;
+              }
+              openHistory();
+            }}
+            className={cx(
+              'rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase hover:border-ink-500 hover:text-ink-100',
+              panel === 'history'
+                ? 'border-ink-500 text-ink-100'
+                : 'border-ink-700 text-ink-300',
+            )}
+            aria-pressed={panel === 'history'}
+            title={panel === 'history' ? 'Back to live channel' : 'Open channel history log'}
+          >
+            History
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (panel === 'whispers') {
+                setPanel('live');
+                return;
+              }
+              setPanel('whispers');
+              if (collapsed) {
+                setCollapsed(false);
+                writeCollapsed(false);
+              }
+              void refreshWhispers();
+            }}
+            className={cx(
+              'rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase hover:border-ink-500 hover:text-ink-100',
+              panel === 'whispers' ? 'border-ink-500 text-ink-100' : 'border-ink-700 text-ink-300',
+            )}
+            aria-pressed={panel === 'whispers'}
+            title="Private whispers"
+          >
+            Whisper
+          </button>
           <button
             type="button"
             onClick={toggleCollapsed}
@@ -440,13 +685,109 @@ export function OfficeChat({ className }: OfficeChatProps) {
         </p>
       </div>
 
+      {panel === 'history' ? (
+        <div className="border-b border-ink-800 px-3 py-2">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <p className="font-mono text-[10px] uppercase tracking-wide text-ink-400">Channel history</p>
+            <button
+              type="button"
+              onClick={() => void refreshHistory()}
+              className="rounded border border-ink-700 px-1.5 py-0.5 font-mono text-[10px] text-ink-300 uppercase hover:border-ink-500 hover:text-ink-100"
+              disabled={historyBusy}
+            >
+              {historyBusy ? 'Loading…' : 'Refresh'}
+            </button>
+          </div>
+          {historyPath ? (
+            <p className="mb-1.5 truncate font-mono text-[9px] text-ink-500" title={historyPath}>
+              {historyPath}
+            </p>
+          ) : null}
+          <div ref={historyRef} className="max-h-56 min-h-[8rem] overflow-y-auto" aria-live="polite">
+            {history.length === 0 ? (
+              <p className="font-mono text-[10px] text-ink-500">No persisted messages yet.</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {history.map((r) => (
+                  <ChatRow key={r.id} m={historyToChatMessage(r)} showTime onWhisper={openWhisperTo} />
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : panel === 'whispers' ? (
+        <div className="border-b border-ink-800 px-3 py-2">
+          <p className="mb-1.5 font-mono text-[10px] uppercase tracking-wide text-ink-400">
+            Private whispers · soft mid-task · blocking escalates up
+          </p>
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-[10px] text-ink-400">
+              To: {whisperTarget ? whisperTarget.name : 'click a name in chat'}
+            </span>
+            <select
+              className="rounded border border-ink-700 bg-ink-900 px-1 py-0.5 font-mono text-[10px] text-ink-200"
+              value={whisperMode}
+              onChange={(e) => setWhisperMode(e.target.value === 'blocking' ? 'blocking' : 'soft')}
+              title="Soft = context; Blocking = superior pause + escalate"
+            >
+              <option value="soft">soft</option>
+              <option value="blocking">blocking</option>
+            </select>
+          </div>
+          <div className="mb-2 flex gap-1.5">
+            <input
+              className="min-w-0 flex-1 rounded border border-ink-700 bg-ink-900 px-2 py-1 font-mono text-[11px] text-ink-100"
+              value={whisperDraft}
+              onChange={(e) => setWhisperDraft(e.target.value)}
+              placeholder={whisperTarget ? `Whisper ${whisperTarget.name}…` : 'Pick a target first'}
+              disabled={!whisperTarget}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void sendWhisper();
+                }
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => void sendWhisper()}
+              disabled={!whisperTarget || !whisperDraft.trim()}
+              className="rounded border border-ink-600 px-2 py-1 font-mono text-[10px] uppercase text-ink-200 disabled:opacity-40"
+            >
+              Send
+            </button>
+          </div>
+          <div className="max-h-40 min-h-[6rem] overflow-y-auto">
+            {whispers.length === 0 ? (
+              <p className="font-mono text-[10px] text-ink-500">No whispers yet.</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {whispers.map((w) => (
+                  <li key={w.id} className="text-[11px] leading-snug text-ink-300">
+                    <span className="font-mono text-[9px] text-ink-500">{formatChatTime(w.ts)}</span>{' '}
+                    <span className="font-semibold text-ink-200">
+                      {w.from} → {w.to}
+                    </span>{' '}
+                    <span className="rounded border border-ink-700 px-1 font-mono text-[9px] uppercase text-ink-400">
+                      {w.mode}
+                    </span>
+                    {w.emote ? <span className="ml-1">{w.emote}</span> : null}
+                    <div className="text-ink-200">{w.text}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : (
       <div ref={logRef} className="max-h-48 min-h-[8rem] overflow-y-auto px-3 py-2" aria-live="polite">
         <ul className="space-y-1.5">
           {messages.map((m) => (
-            <ChatRow key={m.id} m={m} />
+            <ChatRow key={m.id} m={m} onWhisper={openWhisperTo} />
           ))}
         </ul>
       </div>
+      )}
 
       {progressLines.length > 0 && (
         <div className="max-h-20 overflow-y-auto border-t border-ink-800 px-3 py-1.5" aria-live="polite">

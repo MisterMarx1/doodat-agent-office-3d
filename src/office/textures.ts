@@ -450,9 +450,18 @@ export function glyphTexture(glyph: string): THREE.CanvasTexture {
 
 /* ------------------------------- Wall decor ------------------------------- */
 
+/** Chalkboard wall header (green phrase + white phrase). */
+export const BOARD_HEADER_GREEN = "Matt's Mission";
+export const BOARD_HEADER_WHITE = ' Control';
+/** Full header label — never the workspace name. */
+export const BOARD_HEADER = `${BOARD_HEADER_GREEN}${BOARD_HEADER_WHITE}`;
+/** Muted placeholder when no folder is locked (repo mode chalkboard). */
+export const BOARD_NO_WORKSPACE = 'no workspace';
+
 /**
- * "Agent Office 3D" logo panel: green+white header banner stays fixed;
- * lower line shows the active workspace path (or a no-workspace hint).
+ * "Matt's Mission Control" logo panel: fixed green+white header on its own line;
+ * muted gray line below shows the active local workspace repo name (or placeholder).
+ * Doodat-mode LED TV is separate (`WallDecor` / `DoodatLedTv`) and unaffected here.
  */
 export function logoTexture(workspacePath?: string | null): THREE.CanvasTexture {
   const subtitle = formatLogoSubtitle(workspacePath);
@@ -468,17 +477,18 @@ export function logoTexture(workspacePath?: string | null): THREE.CanvasTexture 
       ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(119,221,119,0.35)';
       ctx.stroke();
-      // prompt glyph + green/white header (unchanged brand banner)
+      // Line 1 — Matt's Mission Control (never the workspace name)
       ctx.textBaseline = 'middle';
-      ctx.font = `700 128px ${MONO}`;
+      ctx.font = `700 96px ${MONO}`;
       ctx.fillStyle = BRAND;
-      ctx.fillText('>', 70, h / 2 - 34);
-      ctx.font = `700 120px ${SANS}`;
+      ctx.fillText('>', 48, h / 2 - 34);
+      ctx.font = `700 72px ${SANS}`;
       ctx.fillStyle = BRAND;
-      ctx.fillText('Agent Office', 180, h / 2 - 34);
-      const tw = ctx.measureText('Agent Office').width;
+      ctx.fillText(BOARD_HEADER_GREEN, 140, h / 2 - 34);
+      const tw = ctx.measureText(BOARD_HEADER_GREEN).width;
       ctx.fillStyle = '#e7eae7';
-      ctx.fillText(' 3D', 180 + tw, h / 2 - 34);
+      ctx.fillText(BOARD_HEADER_WHITE, 140 + tw, h / 2 - 34);
+      // Line 2 — workspace repo name / path (muted)
       ctx.font = `500 36px ${MONO}`;
       ctx.fillStyle = '#9aa29a';
       ctx.fillText(fitLogoLine(ctx, subtitle, w - 220), 184, h / 2 + 82);
@@ -490,10 +500,20 @@ export function logoTexture(workspacePath?: string | null): THREE.CanvasTexture 
   );
 }
 
+/**
+ * Lower chalkboard line: folder basename of the locked workspace
+ * (e.g. `C:\\coding\\other-project` → `other-project`). Falls back to the
+ * normalized full path if basename is empty; placeholder when unset.
+ */
 export function formatLogoSubtitle(workspacePath?: string | null): string {
   const p = workspacePath?.trim();
-  if (!p) return 'no workspace · set via chat';
-  return p.replace(/\\/g, '/');
+  if (!p) return BOARD_NO_WORKSPACE;
+  const norm = p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = norm.split('/').filter(Boolean);
+  const base = parts[parts.length - 1];
+  // Drive-only paths (e.g. `C:`) — show normalized path instead of empty.
+  if (!base || /^[A-Za-z]:$/.test(base)) return norm;
+  return base;
 }
 
 function fitLogoLine(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {

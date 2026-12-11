@@ -67,6 +67,8 @@ export interface SpeechBubble {
   color: string;
   /** Per-message emote chosen by the speaker — floats above the 3D character. */
   emote?: string;
+  /** Relay attribution (e.g. "Grok Build") when author did not type directly. */
+  viaLabel?: string;
   until: number;
 }
 
@@ -255,6 +257,7 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
       const text = bubble.text.slice(0, 160);
       const until = Date.now() + (bubble.ttlMs ?? 8_000);
       const emote = bubble.emote;
+      const viaLabel = bubble.viaLabel;
       const prev = s.speechByKey[agentKey];
       if (
         prev &&
@@ -262,6 +265,7 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
         prev.text === text &&
         prev.color === bubble.color &&
         prev.emote === emote &&
+        prev.viaLabel === viaLabel &&
         prev.until >= until - 500
       ) {
         return s;
@@ -269,7 +273,7 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
       return {
         speechByKey: {
           ...s.speechByKey,
-          [agentKey]: { face: bubble.face, text, color: bubble.color, emote, until },
+          [agentKey]: { face: bubble.face, text, color: bubble.color, emote, viaLabel, until },
         },
       };
     }),
