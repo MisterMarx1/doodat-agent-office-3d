@@ -241,6 +241,13 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
           s.celebrateLeft = CELEBRATE_SECONDS;
         }
         this.onAgentChanged(s);
+      } else if (
+        a.state === 'available' &&
+        a.deskIndex >= 0 &&
+        s.spot?.id.startsWith('poi:')
+      ) {
+        // Bring desk agents back from lounge wander after behavior change / HMR.
+        this.onAgentChanged(s);
       }
     }
     for (const s of this.sims.values()) {
@@ -393,7 +400,12 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
 
   private desiredSpot(s: AgentSim<T>): Spot {
     if (s.state === 'disconnected') return this.exitSpot(s);
-    if (s.state === 'available') return this.wanderSpot(s);
+    // Desk holders stay at their desk when idle so role labels stay on-camera.
+    // Overflow agents (deskIndex < 0) still wander the lounge / arcade.
+    if (s.state === 'available') {
+      if (s.deskIndex >= 0) return { ...this.home(s).side, activity: 'idle' };
+      return this.wanderSpot(s);
+    }
     const h = this.home(s);
     switch (s.state) {
       case 'working':
