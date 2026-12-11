@@ -14,6 +14,8 @@ export interface AgentLoopOptions {
   projectName?: string;
   sessionId?: string;
   agentName?: string;
+  /** Display role / specialty label for the office character. */
+  agentRole?: string;
   maxRounds?: number;
   onEvent?: (ev: NormalizedEvent) => void;
   /** Progress sink for server logs + task status API / UI. */
@@ -60,7 +62,7 @@ function baseEv(
     projectName: opts.projectName || 'workspace',
     model: opts.model,
     agentName: opts.agentName || 'Nyx',
-    agentRole: 'Ollama · Qwen',
+    agentRole: opts.agentRole || 'Ollama · local agent',
     ...extra,
   };
 }

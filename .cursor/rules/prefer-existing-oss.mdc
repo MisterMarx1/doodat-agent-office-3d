@@ -1,0 +1,15 @@
+---
+description: Search GitHub/OSS first; prefer integrate or fork over reinventing
+alwaysApply: true
+---
+
+# Prefer existing open source
+
+Before building any new feature or component from scratch in doodat-agent-office-3d:
+
+1. **Search** GitHub and related sources for repos that already solve the same problem (libraries, harnesses, agent frameworks, UI kits, protocols).
+2. **Evaluate** the best matches for fit, license, maintenance, and size.
+3. **Prefer** integrating or forking an existing solution — npm/dependency, git subtree/submodule, or thin adapter — over reinventing.
+4. **Only build from scratch** when nothing suitable exists, licensing blocks use, or a tiny local stub is clearly cheaper than the dependency.
+
+Applies to the agent pool / multi-agent work and every feature going forward. Document the chosen upstream (or why none fit) in the PR/commit message or DESIGN.md when the choice is non-obvious.

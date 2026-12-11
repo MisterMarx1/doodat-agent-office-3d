@@ -1,0 +1,88 @@
+# Doodat Agent Office 3D — Design System
+
+Use this file when generating or editing UI in this repo. Prefer these tokens over inventing a new palette.
+
+## Brand
+
+- Product: **Doodat Agent Office 3D** (doodat fork of Agent Office 3D)
+- Voice: local-first, terminal-flavoured, calm — not neon-glow SaaS
+- Accent: single pastel green `#77DD77` (`brand`)
+- Surfaces: near-black graphite (`ink-950` → `ink-700`)
+- Text: `ink-100` primary, `ink-400` secondary (≥ 4.5:1 on dark surfaces)
+
+## Typography
+
+- Sans: **Space Grotesk Variable** (`font-sans`)
+- Mono: **JetBrains Mono Variable** (`font-mono`) — labels, chips, commands, TaskIntake
+- Avoid Inter / Roboto / system-only stacks for primary UI
+
+## Color tokens (CSS / Tailwind theme)
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| brand | `#77dd77` | CTA, focus ring, live accent |
+| brand-200…900 | greens | soft fills / pressed |
+| ink-950 | `#0a0b0a` | page background |
+| ink-900 | `#111311` | panels / sidebar |
+| ink-800 / 700 | borders, hairlines |
+| ink-400 | muted copy |
+| ink-100 | primary copy |
+| state-available | `#77dd77` | online / ok |
+| state-working | `#7fb8ff` | in progress |
+| state-waiting | `#ffd166` | blocked / demo |
+| state-done | `#a3e8a3` | finished |
+| state-error | `#ff5f5f` | errors |
+| state-disconnected | `#858d85` | offline |
+| state-unknown | `#b39dff` | unknown |
+
+## Layout & components
+
+- Dark shell; no purple gradients, no glow stacks, no pill-stat strips in the hero
+- Office app: top bar + sidebar + full-bleed 3D canvas; TaskIntake is a compact bottom-left panel (not a card grid)
+- Buttons: bordered, mono uppercase micro-labels for tools; brand fill only for primary actions
+- Focus: `2px solid brand` outline offset 2px
+- Motion: restrained; respect `prefers-reduced-motion`
+
+## Do / don’t
+
+- **Do** reuse existing Tailwind tokens (`bg-ink-950`, `text-brand`, `border-ink-700`, …)
+- **Do** keep TaskIntake / HUD readable over the 3D scene (semi-opaque `ink-950` panels)
+- **Don’t** introduce a second accent color or light-mode cream theme
+- **Don’t** wrap every block in card chrome; cards only when interaction needs a container
+
+## Multi-agent architecture (local Ollama harness)
+
+Pattern adopted: **CrewAI-style named specialists** + **simple specialty router** (phase 1), with **LangGraph subagents-as-tools / OpenAI Swarm handoffs** reserved for phase 2. Avoid a heavy LLM supervisor for routing — keyword specialty match is enough for a three-person crew.
+
+Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph / Swarm. We did **not** vendor those runtimes (Python-heavy or wrong stack for this Node Ollama harness); we integrated the **minimal proven pattern** as a thin local pool (`server/local-agent/pool.ts`) on top of the existing OfficeEngine.
+
+### Research notes (why this)
+
+| Framework | Useful bit | What we skip for now |
+| --- | --- | --- |
+| CrewAI | Persistent agents with `role` / specialty; assign tasks to matching agents | Full hierarchical manager LLM |
+| LangGraph | Supervisor→worker; subagents invoked as tools with result callbacks | Graph runtime / Redis queues |
+| OpenAI Swarm | Lightweight agent + handoff primitives | Full conversation transfer between models |
+| AutoGen | Agent groups / chat | Multi-turn group chat orchestration |
+| Upstream Agent Office | Engine already models main + subagent desks, parent links, done→available | Still keyed off session events |
+
+### Phase 1 — persistent pool + reuse (implemented)
+
+- Fixed crew in `server/local-agent/pool.ts`: **Nyx** (coder), **Mira** (reviewer), **Pax** (watcher).
+- Each member has a **stable `id` used as `sessionId`**, so `OfficeEngine` key `ollama:<id>` reuses the same 3D character.
+- Task intake → `inferSpecialty(task)` → `pool.acquire(specialty)` prefers an **idle** matching agent, else any idle.
+- One Ollama loop still runs per task; the runner rejects enqueue when **no idle** member exists (no unbounded spawn).
+- On completion the member returns to **idle** and stays in the scene (`done` → `available` via engine tick). No despawn-on-finish.
+
+### Phase 2 — sub-agent spawning (design only)
+
+- Add a `delegate_task` tool on the active agent (LangGraph “subagent as tool” / Swarm handoff).
+- Parent stays busy; child is either an idle pool member or an ephemeral subagent session (`parentKey` already exists in the engine).
+- Child result returns as the tool observation into the parent’s message list (CrewAI `DelegateWorkTool` pattern).
+- 3D: reuse engine subagent figures (smaller / linked); optional handoff flash on desk change — no new renderer required for the first cut.
+
+### Visual goals (later polish)
+
+- Distinct names/colors already come from pool seed + engine color picker.
+- Sub-agents: linked figures via existing `parentKey`.
+- Task handoff: short state flash (`waiting` on parent while child `working`) once phase 2 lands.
