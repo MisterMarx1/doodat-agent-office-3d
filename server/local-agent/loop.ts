@@ -6,7 +6,9 @@
  */
 import type { OfficeEngine } from '../../shared/engine.ts';
 import type { NormalizedEvent } from '../../shared/protocol.ts';
+import { appendAgentMemory, loadAgentMemory } from './memory.ts';
 import { ollamaInferenceOptions } from './ollama-options.ts';
+import { upsertTaskCard } from './tasks-board.ts';
 import { readDesignMd, runTool, toolDefsForDepth } from './tools.ts';
 
 export interface AgentLoopOptions {
@@ -195,16 +197,29 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
   push(baseEv(opts, sessionId, 'prompt.submit', { detail: task.slice(0, 100) }));
 
   const designMd = (await readDesignMd(opts.workspaceRoot)).trim().slice(0, 6_000);
+  const memory = await loadAgentMemory(opts.workspaceRoot, opts.sessionId);
+  if (depth === 0 && opts.agentName) {
+    void upsertTaskCard(opts.workspaceRoot, {
+      lane: 'in-progress',
+      agent: opts.agentName,
+      task,
+    }).catch(() => {});
+  }
   const systemParts = [
     'You are a coding agent working inside a sandboxed workspace.',
     'Always use tools — never only describe the plan. Prefer write_file for creating deliverables.',
     'When finished, call finish_task with a short summary. Do not ask the user questions — act.',
+    'Use update_task_board to move work across TASKS.md lanes (backlog / in-progress / blocked / done).',
     depth === 0
       ? 'You may call delegate_task to hand a sub-task to Coder, Watcher, Reviewer, or a temporary helper when another role is a better fit. Pass a clear task string.'
       : 'You are a sub-agent: complete the assigned sub-task with workspace tools only (no further delegation).',
+    memory.combined
+      ? 'You have persistent memory from prior sessions (OpenHarness-style MEMORY.md). Use it; do not contradict lasting notes without reason.'
+      : '',
     designMd
       ? 'If the task involves UI, CSS, or landing pages, follow DESIGN.md in the workspace (tokens and rules below). Do not invent a new palette.'
       : '',
+    memory.combined ? `\n--- MEMORY ---\n${memory.combined}\n--- end MEMORY ---` : '',
     designMd ? `\n--- DESIGN.md ---\n${designMd}\n--- end DESIGN.md ---` : '',
   ].filter(Boolean);
 
@@ -251,7 +266,10 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
         summary = (assistant.content || '').trim().slice(0, 500) || 'Agent finished without tools.';
         progress('loop.done', `no_tools summary=${summary.slice(0, 80)}`);
         push(baseEv(opts, sessionId, 'turn.stop', { detail: summary.slice(0, 120) }));
-        if (depth === 0) push(baseEv(opts, sessionId, 'task.completed', { detail: summary.slice(0, 120) }));
+        if (depth === 0) {
+          push(baseEv(opts, sessionId, 'task.completed', { detail: summary.slice(0, 120) }));
+          await finalizeTaskArtifacts(opts, task, summary, true);
+        }
         return { ok: true, sessionId, model: opts.model, summary, rounds };
       }
 
@@ -321,7 +339,10 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
       if (finished) {
         progress('loop.done', summary.slice(0, 120));
         push(baseEv(opts, sessionId, 'turn.stop', { detail: summary.slice(0, 120) }));
-        if (depth === 0) push(baseEv(opts, sessionId, 'task.completed', { detail: summary.slice(0, 120) }));
+        if (depth === 0) {
+          push(baseEv(opts, sessionId, 'task.completed', { detail: summary.slice(0, 120) }));
+          await finalizeTaskArtifacts(opts, task, summary, true);
+        }
         return { ok: true, sessionId, model: opts.model, summary, rounds };
       }
     }
@@ -329,12 +350,32 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
     summary = summary || 'Stopped after max tool rounds.';
     progress('loop.max_rounds', summary.slice(0, 80));
     push(baseEv(opts, sessionId, 'turn.stop', { detail: 'max rounds' }));
+    if (depth === 0) await finalizeTaskArtifacts(opts, task, summary, true);
     return { ok: true, sessionId, model: opts.model, summary, rounds };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     progress('loop.error', msg.slice(0, 160));
     push(baseEv(opts, sessionId, 'turn.error', { errorKind: 'ollama_error', detail: msg.slice(0, 100) }));
+    if (depth === 0) await finalizeTaskArtifacts(opts, task, msg, false);
     return { ok: false, sessionId, model: opts.model, summary: '', rounds, error: msg };
+  }
+}
+
+async function finalizeTaskArtifacts(
+  opts: AgentLoopOptions,
+  task: string,
+  summary: string,
+  ok: boolean,
+): Promise<void> {
+  if (opts.sessionId) {
+    await appendAgentMemory(opts.workspaceRoot, opts.sessionId, { task, summary, ok }).catch(() => {});
+  }
+  if (opts.agentName) {
+    await upsertTaskCard(opts.workspaceRoot, {
+      lane: ok ? 'done' : 'blocked',
+      agent: opts.agentName,
+      task,
+    }).catch(() => {});
   }
 }
 

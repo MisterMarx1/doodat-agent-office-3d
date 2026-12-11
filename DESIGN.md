@@ -87,8 +87,33 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 - Engine treats `delegate_task` like Claude Code `Agent`/`Task` for pending-subagent linking (`shared/engine.ts`).
 - 3D: pool peers reuse existing desks; ephemeral helpers use existing smaller subagent figures.
 
+### Phase 3 — harness memory + task board + channel-ready seams (in progress)
+
+Inspiration (reuse, don’t reinvent): **HKUDS/OpenHarness** (+ ohmo channels), **SAMS / Axial-style Agentic OS** office (labeled Whiteboard / Kanban / Security zones), **Org Studio** kanban + durable org context, **Claw3D / My Virtual Office** as OpenClaw·Hermes visualization peers.
+
+| Upstream | Useful bit we take | What we skip |
+| --- | --- | --- |
+| [HKUDS/OpenHarness](https://github.com/HKUDS/OpenHarness) (MIT, Python) | `MEMORY.md` persistent memory; team/task registry ideas; swarm delegation (already ≈ phase 2) | Embedding the Python runtime / oh CLI into this Node app |
+| [Open-Harness/open-harness](https://github.com/Open-Harness/open-harness) (`@open-harness/core`, TS) | Signal-based multi-agent workflows (evaluate later) | Not default yet — still alpha; our pool+delegate covers the first cut |
+| [ToomeSauce/org-studio](https://github.com/ToomeSauce/org-studio) | Kanban lanes backlog→in-progress→blocked→done | Full OpenClaw/Hermes runtime coupling |
+| Claw3D / My Virtual Office | Gateway adapter pattern for OpenClaw/Hermes | Replacing our existing 3D office (we already have one) |
+| ohmo (OpenHarness) | Slack / Discord / Telegram gateway as a **future adapter** | Shipping a Python gateway inside this repo |
+
+**Implemented in this phase (thin local adapters):**
+
+- **Session memory** — `MEMORY.md` + `agents/<id>/MEMORY.md` injected into the Ollama loop; append outcomes after each top-level task (`server/local-agent/memory.ts`).
+- **Task board** — workspace `TASKS.md` kanban + `update_task_board` tool; auto in-progress on start / done|blocked on finish (`server/local-agent/tasks-board.ts`).
+
+**Next (still Phase 3 / 3b):**
+
+- Labeled 3D zone tags (Whiteboard / Kanban wall) à la SAMS — POIs already exist (rolling whiteboard); add Html/CSS2D labels.
+- Optional `@open-harness/core` reactive pipeline for multi-step Coder→Reviewer flows when alpha stabilizes.
+- Channel ingress adapter (ohmo-shaped): Slack/Discord → `enqueueTask` (Node, not Python embed).
+- OpenClaw / Hermes **event adapter** only if we need their gateways — prefer protocol bridge over forking Claw3D.
+
 ### Visual goals (later polish)
 
 - Distinct names/colors already come from pool seed + engine color picker.
 - Sub-agents: linked figures via existing `parentKey`.
 - Optional handoff flash (`waiting` on parent while child `working`) — parent already shows mid-tool working.
+- SAMS-style zone labels on collab / kanban furniture once the board is live.

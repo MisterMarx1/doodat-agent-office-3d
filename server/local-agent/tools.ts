@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { ensureTaskBoard, upsertTaskCard, type TaskLane } from './tasks-board.ts';
 
 /** Workspace tools only (no delegation). Used by nested sub-agent loops. */
 export const WORKSPACE_TOOL_DEFS = [
@@ -73,6 +74,27 @@ export const WORKSPACE_TOOL_DEFS = [
   {
     type: 'function',
     function: {
+      name: 'update_task_board',
+      description:
+        'Update the shared TASKS.md kanban (backlog | in-progress | blocked | done). Use when starting, blocking, or finishing work.',
+      parameters: {
+        type: 'object',
+        properties: {
+          lane: {
+            type: 'string',
+            enum: ['backlog', 'in-progress', 'blocked', 'done'],
+            description: 'Target lane',
+          },
+          task: { type: 'string', description: 'Short card text (what the work is)' },
+          agent: { type: 'string', description: 'Who owns the card (default: your role title)' },
+        },
+        required: ['lane', 'task'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'finish_task',
       description: 'Call when the task is complete. Summarize what you did.',
       parameters: {
@@ -134,10 +156,11 @@ export async function ensureWorkspace(workspaceRoot: string): Promise<void> {
   } catch {
     await fs.writeFile(
       readme,
-      '# Agent workspace\n\nFiles created by the local Ollama agent land here.\nUI work should follow DESIGN.md when present.\n',
+      '# Agent workspace\n\nFiles created by the local Ollama agent land here.\nUI work should follow DESIGN.md when present.\nSee MEMORY.md (crew memory) and TASKS.md (kanban).\n',
       'utf8',
     );
   }
+  await ensureTaskBoard(workspaceRoot);
   // Seed DESIGN.md from the repo root when the workspace copy is missing.
   const designDest = path.join(workspaceRoot, 'DESIGN.md');
   try {
@@ -277,6 +300,17 @@ export async function runTool(
         ok: okCount > 0,
         result: `grounded ${okCount}/${grounded.length} spans; wrote ${path.relative(workspaceRoot, outPath)}\n${JSON.stringify(grounded, null, 2).slice(0, 8_000)}`,
       };
+    }
+    if (name === 'update_task_board') {
+      const lane = String(args.lane ?? '') as TaskLane;
+      if (!['backlog', 'in-progress', 'blocked', 'done'].includes(lane)) {
+        return { ok: false, result: 'lane must be backlog | in-progress | blocked | done' };
+      }
+      const task = String(args.task ?? '').trim();
+      if (!task) return { ok: false, result: 'task text required' };
+      const agent = String(args.agent ?? 'Agent').slice(0, 40);
+      await upsertTaskCard(workspaceRoot, { lane, agent, task });
+      return { ok: true, result: `TASKS.md → ${lane}: ${agent}: ${task.slice(0, 80)}` };
     }
     if (name === 'finish_task') {
       const summary = String(args.summary ?? 'done').slice(0, 500);
