@@ -12,8 +12,8 @@
  *
  * Zones (top view, +x to the right, +z towards the camera):
  *
- *   z=-9 ┌──────────────── back wall (windows, bookshelf, logo, kitchen) ─────────────┐
- *        │ MEETING ROOM (glass) │ rack shelf  LOGO  window cooler  KITCHEN counter    │
+ *   z=-9 ┌──────────────── back wall (windows, logo / Mission Control, kitchen) ──────┐
+ *        │ MEETING ROOM (glass) │ rack  founder door  LOGO  cooler  KITCHEN counter  │
  *        │  x∈[-13,-6] z∈[-9,-3.4]│                                   island + stools │
  *  door ─┤ ENTRANCE (door at x=-13, z=-1.6)   DESK CLUSTER A (slots 0-5)             │
  *        │                                                    DESK CLUSTER B (6-9)   │
@@ -41,9 +41,10 @@ export interface Rect {
   tag: string;
 }
 
-export const FLOOR = { minX: -13, maxX: 13, minZ: -9, maxZ: 9 } as const;
+/** Expanded +X for the Uplift wing; rear bumps are separate rooms. */
+export const FLOOR = { minX: -13, maxX: 18, minZ: -9, maxZ: 9 } as const;
 /** The floating slab extends slightly past the walkable floor (walls sit on it). */
-export const SLAB = { minX: -13.2, maxX: 13.25, minZ: -9.2, maxZ: 9.25, thickness: 0.5 } as const;
+export const SLAB = { minX: -13.2, maxX: 18.25, minZ: -9.2, maxZ: 9.25, thickness: 0.5 } as const;
 export const WALL = { height: 3, thickness: 0.2 } as const;
 /** Character collision radius used to inflate obstacles in the nav grid. */
 export const AGENT_RADIUS = 0.25;
@@ -85,30 +86,176 @@ export interface Opening {
 }
 
 /** Back wall: along x at z = -9 (inner face). Wall body occupies z ∈ [-9.2, -9.0]. */
-export const BACK_WALL = { z: -9, from: -13.2, to: 13.25 } as const;
+export const BACK_WALL = { z: -9, from: -13.2, to: 18.25 } as const;
 export const BACK_WALL_OPENINGS: Opening[] = [
   { from: -11.1, to: -7.9, bottom: 0.9, top: 2.5, kind: 'window' }, // meeting room window
-  { from: 3.6, to: 5.8, bottom: 0.8, top: 2.5, kind: 'window' }, // workspace window (look-outside POI)
-  { from: 8.4, to: 11.4, bottom: 1.3, top: 2.5, kind: 'window' }, // kitchen window above the counter
+  // Matthew founder-room door — left of Mission Control board (logo ~x=1.2).
+  { from: -3.4, to: -2.2, bottom: 0, top: 2.2, kind: 'door' },
+  // CoS rec-room door.
+  { from: 4.15, to: 5.35, bottom: 0, top: 2.2, kind: 'door' },
+  // Kitchen window between rec room and uplift wing.
+  { from: 9.4, to: 11.4, bottom: 1.3, top: 2.5, kind: 'window' },
+  // Uplift room door (Watch Officer critical gathering space).
+  { from: 14.0, to: 15.4, bottom: 0, top: 2.25, kind: 'door' },
 ];
 
 /** Left wall: along z at x = -13 (inner face). Wall body occupies x ∈ [-13.2, -13.0]. */
 export const LEFT_WALL = { x: -13, from: -9.2, to: 9.25 } as const;
+/**
+ * Main entrance — elevator shaft on the left wall (replaces the hinged door).
+ * Wall clock stays above the elevator (see PLACES.clock).
+ */
 export const DOOR = {
-  /** Door opening center on the left wall. */
+  /** Elevator opening center on the left wall. */
   x: -13,
   z: -1.6,
-  width: 1.3,
-  height: 2.2,
-  /** Where new characters appear (just inside the door). */
+  width: 1.45,
+  height: 2.35,
+  /** Where new characters appear (just inside the elevator). */
   spawn: { x: -12.45, z: -1.6 } as Vec2,
-  /** A point outside the door; characters walk there (straight line) when they leave. */
+  /** A point outside the elevator; characters walk there when they leave. */
   outside: { x: -14.3, z: -1.6 } as Vec2,
 } as const;
+/** Alias — entrance is an elevator now. */
+export const ELEVATOR = DOOR;
 export const LEFT_WALL_OPENINGS: Opening[] = [
   { from: DOOR.z - DOOR.width / 2, to: DOOR.z + DOOR.width / 2, bottom: 0, top: DOOR.height, kind: 'door' },
   { from: 3.4, to: 6.6, bottom: 0.8, top: 2.5, kind: 'window' }, // lounge window
 ];
+
+/**
+ * Hot-standby Chief of Staff rec room — full-size bump behind the back wall
+ * (~6×5.6 m). Former workspace window becomes the door; kitchen window starts
+ * past maxX so no opening clips the shared wall. Rear wall has matching windows.
+ */
+export const COS_REC_ROOM = {
+  /** Door opening center on the back wall (matches BACK_WALL_OPENINGS door). */
+  door: { x: 4.75, z: -9, width: 1.2, height: 2.2 },
+  /** Rec-room interior (behind back wall) — proper lounge, not a closet. */
+  // maxZ = exterior face of main back wall (BACK_WALL.z - WALL.thickness).
+  room: { minX: 3.2, maxX: 9.2, minZ: -14.8, maxZ: -9.2, floorY: 0 },
+  /** Windows on the rear (+side) walls of the bump — same style as main office. */
+  windows: [
+    { wall: 'rear' as const, from: 4.0, to: 6.2, bottom: 0.85, top: 2.45 },
+    { wall: 'rear' as const, from: 6.8, to: 8.6, bottom: 0.85, top: 2.45 },
+    { wall: 'left' as const, from: -13.6, to: -11.4, bottom: 0.9, top: 2.4 },
+  ],
+  /** Primary CoS desk teleport target (approx desk cluster — refined by runtime). */
+  primaryDesk: { x: -3.2, z: -5.4, yaw: 0 } as Vec2 & { yaw: number },
+  /** Activity props (world coordinates — used by CosRecRoom). */
+  props: {
+    workbench: { x: 3.85, z: -13.9, w: 1.6, d: 0.55, h: 0.88 },
+    gameTable: { x: 7.6, z: -13.5, w: 1.1, d: 1.1, h: 0.74 },
+    snackBar: { x: 3.9, z: -11.2, w: 1.35, d: 0.5, h: 0.98 },
+    arcade: { x: 8.55, z: -11.0, w: 0.66, d: 0.62, h: 1.95 },
+    rug: { x: 6.2, z: -12.2, w: 3.4, d: 2.6 },
+    sofa: { x: 8.4, z: -12.85, w: 1.8, d: 0.75 },
+    plant: { x: 3.55, z: -10.2 },
+    floorLamp: { x: 8.85, z: -13.9 },
+  },
+  /** Three standby activity spots — all Chief of Staff, ball caps numbered 1–3. */
+  standbys: [
+    {
+      id: 'cos-standby-0' as const,
+      x: 4.15,
+      z: -13.35,
+      yaw: Math.PI,
+      activity: 'workbench' as const,
+      hat: { style: 'ballcap' as const, color: '#1e293b', number: 1 as const, label: 'ball cap #1' },
+    },
+    {
+      id: 'cos-standby-1' as const,
+      x: 7.35,
+      z: -12.85,
+      yaw: 0.55,
+      activity: 'game' as const,
+      hat: { style: 'ballcap' as const, color: '#1e293b', number: 2 as const, label: 'ball cap #2' },
+    },
+    {
+      id: 'cos-standby-2' as const,
+      x: 7.95,
+      z: -11.15,
+      yaw: -0.85,
+      activity: 'arcade' as const,
+      hat: { style: 'ballcap' as const, color: '#1e293b', number: 3 as const, label: 'ball cap #3' },
+    },
+  ],
+} as const;
+
+/** @deprecated Use COS_REC_ROOM — kept for any mid-flight imports. */
+export const COS_CLOSET = COS_REC_ROOM;
+
+/**
+ * Matthew's founder room — executive bump behind the back wall.
+ * Door opens onto the main floor; interior desk is the visual origin of relayed founder messages.
+ */
+export const FOUNDER_ROOM = {
+  /** Door clear of Mission Control — left along the back wall. */
+  door: { x: -2.8, z: -9, width: 1.2, height: 2.2 },
+  // maxZ flush with exterior face of main back wall (not interior).
+  room: { minX: -3.6, maxX: 2.6, minZ: -14.6, maxZ: -9.2, floorY: 0 },
+  windows: [
+    { wall: 'rear' as const, from: -2.4, to: -0.4, bottom: 0.9, top: 2.5 },
+    { wall: 'rear' as const, from: 0.4, to: 2.1, bottom: 0.9, top: 2.5 },
+    /** Interior glass looking onto the main floor (shared back wall). */
+    { wall: 'front' as const, from: -3.3, to: -1.9, bottom: 1.05, top: 2.45 },
+  ],
+  desk: { x: -0.5, z: -12.2, w: 1.85, d: 0.85, h: 0.78, yaw: 0 },
+  nameplate: 'Matthew · Founder & CEO',
+  chair: { x: -0.5, z: -13.05 },
+  rug: { x: -0.5, z: -11.6, w: 3.2, d: 2.4 },
+  plant: { x: 2.1, z: -10.0 },
+  lamp: { x: -3.1, z: -13.9 },
+} as const;
+
+/**
+ * Uplift room — permanent large inviting wing for critical Watch Officer alerts.
+ * CoS convenes executives here for positive problem-solving (not a panic bunker).
+ */
+export const UPLIFT_ROOM = {
+  door: { x: 14.7, z: -9, width: 1.4, height: 2.25 },
+  // maxZ flush with exterior face of main back wall.
+  room: { minX: 12.2, maxX: 17.9, minZ: -15.2, maxZ: -9.2, floorY: 0 },
+  windows: [
+    { wall: 'rear' as const, from: 12.8, to: 14.6, bottom: 0.85, top: 2.5 },
+    { wall: 'rear' as const, from: 15.2, to: 17.2, bottom: 0.85, top: 2.5 },
+    { wall: 'right' as const, from: -14.4, to: -11.0, bottom: 0.9, top: 2.5 },
+  ],
+  table: { x: 15.05, z: -12.2, w: 2.8, d: 1.35, h: 0.76 },
+  seats: [
+    { x: 14.0, z: -11.35 },
+    { x: 15.05, z: -11.25 },
+    { x: 16.1, z: -11.35 },
+    { x: 14.0, z: -13.05 },
+    { x: 15.05, z: -13.15 },
+    { x: 16.1, z: -13.05 },
+  ] as const,
+  rug: { x: 15.05, z: -12.2, w: 4.2, d: 3.6 },
+  plant: { x: 12.55, z: -10.0 },
+} as const;
+
+/** Memory wall — accumulating cross-session lessons (clickable in 3D). */
+export const MEMORY_WALL = {
+  x: 8.6,
+  z: 7.4,
+  w: 3.4,
+  h: 1.7,
+  y: 1.45,
+  yaw: Math.PI,
+} as const;
+
+/**
+ * Pairing station — shared whiteboard seating two agents on related tasks.
+ * Agents with preference `together` gravitate here; `solo` prefers desks.
+ */
+export const PAIRING_STATION = {
+  board: { x: -5.8, z: 6.6, w: 1.6, d: 0.12, h: 1.35, yaw: Math.PI / 5 },
+  seats: [
+    { id: 'pair-a' as const, x: -5.15, z: 7.35, yaw: Math.PI + Math.PI / 5 },
+    { id: 'pair-b' as const, x: -6.35, z: 7.55, yaw: Math.PI + Math.PI / 5 },
+  ],
+  preferenceDefault: 'together' as const,
+} as const;
 
 /** Where disconnected agents gather (near the door) before being removed. */
 export const EXIT_SPOTS: Vec2[] = [
@@ -259,11 +406,12 @@ export const PLANT_FOOTPRINT: Record<PlantSize, number> = { s: 0.4, m: 0.55, l: 
 /** Fixed furniture placements (centers; w along x, d along z unless rotated by yaw). */
 export const PLACES = {
   serverRack: { x: -4.9, z: -8.55, w: 0.7, d: 0.8, h: 2.0 },
-  bookshelf: { x: -2.4, z: -8.73, w: 2.2, d: 0.45, h: 2.2 },
+  /** Removed near founder door / Mission Control — kept nullish-safe consumers off. */
   credenza: { x: 1.2, z: -8.75, w: 2.6, d: 0.45, h: 0.62 },
   /** Logo panel on the back wall (flat, not an obstacle). */
   logo: { x: 1.2, y: 1.95, w: 3.6, h: 1.1 },
-  waterCooler: { x: 6.4, z: -8.6, w: 0.5, d: 0.5 },
+  /** Cleared off the CoS rec-room door; sits on the kitchen approach. */
+  waterCooler: { x: 8.15, z: -7.55, w: 0.5, d: 0.5 },
   counter: { x: 9.6, z: -8.675, w: 4.8, d: 0.65, h: 0.92 },
   coffeeMachineX: 8.0,
   sinkX: 10.4,
@@ -382,7 +530,6 @@ function buildObstacles(): Rect[] {
   const list: Rect[] = [
     ...DESK_CLUSTERS.map(clusterRect),
     rectAt(p.serverRack.x, p.serverRack.z, p.serverRack.w, p.serverRack.d, 'server-rack'),
-    rectAt(p.bookshelf.x, p.bookshelf.z, p.bookshelf.w, p.bookshelf.d, 'bookshelf'),
     rectAt(p.credenza.x, p.credenza.z, p.credenza.w, p.credenza.d, 'credenza'),
     rectAt(p.waterCooler.x, p.waterCooler.z, p.waterCooler.w, p.waterCooler.d, 'water-cooler'),
     rectAt(p.counter.x, p.counter.z, p.counter.w, p.counter.d, 'counter'),
@@ -453,11 +600,12 @@ function buildPois(): Poi[] {
     standPoi('window-lounge', { x: -12.3, z: 5.7 }, -PI / 2, 'look', [5, 9]),
     // Kitchen
     standPoi('coffee', { x: p.coffeeMachineX, z: -7.75 }, PI, 'mug', [5, 9]),
-    standPoi('water', { x: p.waterCooler.x, z: -7.85 }, PI, 'drink', [4, 7]),
+    standPoi('water', { x: p.waterCooler.x, z: p.waterCooler.z + 0.75 }, PI, 'drink', [4, 7]),
     ...p.stools.map((s, i) => sitPoi(`stool-${i + 1}`, s, 0.66, PI, null, 'mug', [7, 12])),
     // Workspace
     standPoi('window-center', { x: 4.7, z: -8.2 }, PI, 'look', [5, 9]),
-    standPoi('bookshelf', { x: p.bookshelf.x, z: -7.95 }, PI, 'read', [6, 10]),
+    // Read at the credenza (bookshelf by founder door removed).
+    standPoi('credenza-read', { x: p.credenza.x, z: -7.95 }, PI, 'read', [6, 10]),
     // Ping-pong (two players)
     standPoi('pingpong-1', { x: p.pingPong.x - p.pingPong.w / 2 - 0.65, z: p.pingPong.z }, PI / 2, 'play', [10, 16]),
     standPoi('pingpong-2', { x: p.pingPong.x + p.pingPong.w / 2 + 0.65, z: p.pingPong.z }, -PI / 2, 'play', [10, 16]),

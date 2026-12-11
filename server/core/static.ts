@@ -47,6 +47,22 @@ export function mimeType(filePath: string): string {
 }
 
 /**
+ * Paths that must never be served even if somehow under `dist/` (secrets, logs).
+ * Checked on the URL-relative path (forward slashes, lower-case).
+ */
+export function isDeniedStaticPath(relativePosix: string): boolean {
+  const p = relativePosix.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+  if (!p) return false;
+  if (p === '.env' || p.startsWith('.env.')) return true;
+  if (p.endsWith('.pem') || p.endsWith('.key')) return true;
+  const parts = p.split('/');
+  if (parts[0] === 'logs' || parts[0] === '.git' || parts[0] === 'node_modules') return true;
+  if (parts.some((seg) => seg === 'agent-events.jsonl' || seg === 'company-channel.jsonl')) return true;
+  if (parts[0] === 'server' && parts.includes('config.json')) return true;
+  return false;
+}
+
+/**
  * Resolve a URL pathname to an absolute file path inside `root`.
  * Returns null for anything malformed or escaping the root.
  */
@@ -61,10 +77,12 @@ export function resolveSafePath(root: string, pathname: string): string | null {
   const rootAbs = path.resolve(root);
   // Treat backslashes as separators everywhere so "..\\" cannot slip through on Windows.
   const relative = decoded.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (isDeniedStaticPath(relative)) return null;
   const target = path.resolve(rootAbs, relative);
   const rel = path.relative(rootAbs, target);
   if (rel === '') return target;
   if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  if (isDeniedStaticPath(rel.replace(/\\/g, '/'))) return null;
   return target;
 }
 

@@ -7,7 +7,7 @@ import { CodeBlock, ExternalLink, InlineCode, Reveal, Section } from './ui.tsx';
 const STEPS: { id: string; lines: string[] }[] = [
   {
     id: 'clone',
-    lines: [`git clone ${REPO_URL}.git doodat-agent-office-3d`, 'cd doodat-agent-office-3d', 'npm install'],
+    lines: [`git clone ${REPO_URL}.git dodat-agent-office-3d`, 'cd dodat-agent-office-3d', 'npm install'],
   },
   { id: 'setup', lines: ['npm run setup'] },
   { id: 'start', lines: ['npm start'] },
@@ -53,7 +53,7 @@ export function Install() {
                     {t(`landing.install.${step.id}.title`)}
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-ink-300">{t(`landing.install.${step.id}.body`)}</p>
-                  <CodeBlock className="mt-4" lines={step.lines} title={step.id === 'session' ? 'local agent' : 'doodat-agent-office-3d'} />
+                  <CodeBlock className="mt-4" lines={step.lines} title={step.id === 'session' ? 'local agent' : 'dodat-agent-office-3d'} />
                   {step.id === 'setup' && (
                     <ul className="mt-4 space-y-1.5 text-sm text-ink-300">
                       {(['user', 'project', 'skip'] as const).map((scope) => (

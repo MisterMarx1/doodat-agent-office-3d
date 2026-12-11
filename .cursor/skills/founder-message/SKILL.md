@@ -10,7 +10,7 @@ description: >-
 
 ## When to use
 
-Matthew and Grok Build agree on an action on the voice call. Grok Build dispatches it into the office company channel **as Matthew**, so Chief of Staff routes it (workspace / doodat / task / banter) through the normal hierarchy.
+Matthew and Grok Build agree on an action on the voice call. Grok Build dispatches it into the office company channel **as Matthew**, so Chief of Staff routes it (workspace / dodat / task / banter) through the normal hierarchy.
 
 ## Hard rules
 
@@ -23,6 +23,7 @@ Matthew and Grok Build agree on an action on the voice call. Grok Build dispatch
 ```http
 POST http://127.0.0.1:<AGENT_OFFICE_PORT>/api/local-agent/founder-message
 Content-Type: application/json
+x-agent-office-token: <token from ~/.agent-office-3d/config.json>
 
 {
   "text": "…agreed instruction…",
@@ -31,6 +32,10 @@ Content-Type: application/json
   "model": optional
 }
 ```
+
+The ingest token header is required (same as `/api/events/*`). Do not rely on the SPA
+session cookie — Grok Build is not a loopback browser handshake. `matthewPermission: true` is an
+additional intent flag after Matthew’s verbal yes — not a substitute for the token.
 
 Default port comes from local Agent Office config (often `4317`). Prefer the running `npm run dev` / `npm start` service.
 

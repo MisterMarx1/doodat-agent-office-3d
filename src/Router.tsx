@@ -43,10 +43,15 @@ export function goToLanding(anchor?: string): void {
 function Splash() {
   // Rendered before the lazy chunks, so read the locale straight from the store.
   const locale = useOfficeStore((s) => s.settings.locale);
+  const loading = translate(locale, 'app.splash.loading');
+  const brand = translate(locale, 'brand.name');
+  // Prefer explicit splash copy; fall back to brand so we never show upstream "agent office".
+  const line = /agent office/i.test(loading) && !/dodat/i.test(loading) ? `loading ${brand}` : loading;
   return (
     <div className="grid h-dvh place-items-center bg-ink-950 font-mono text-sm text-ink-300">
       <span>
-        <span className="text-brand">&gt;</span> {translate(locale, 'app.splash.loading')}<span className="animate-pulse">_</span>
+        <span className="text-brand">&gt;</span> {line}
+        <span className="animate-pulse">_</span>
       </span>
     </div>
   );

@@ -54,7 +54,7 @@ function HeroTerminal() {
         <span className="size-2.5 rounded-full bg-ink-600" aria-hidden="true" />
         <span className="size-2.5 rounded-full bg-ink-600" aria-hidden="true" />
         <span className="size-2.5 rounded-full bg-brand/80" aria-hidden="true" />
-        <span className="ml-2 truncate font-mono text-[11px] text-ink-400">~/doodat-agent-office-3d</span>
+        <span className="ml-2 truncate font-mono text-[11px] text-ink-400">~/dodat-agent-office-3d</span>
       </div>
       <div className="min-h-[17.5rem] overflow-hidden px-4 py-4 font-mono text-[12.5px] leading-6 sm:text-[13px]" aria-hidden="true">
         <p>

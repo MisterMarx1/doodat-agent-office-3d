@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Sync doodat-agent-office-3d with vitormenoli/agent-office-3d, then replay
- * Matthew's local customizations from patches/doodat-local.json.
+ * Sync dodat-agent-office-3d with vitormenoli/agent-office-3d, then replay
+ * Matthew's local customizations from patches/dodat-local.json.
  *
  * Usage:
  *   node scripts/sync-upstream.mjs           # fetch + merge + apply patches
@@ -10,7 +10,7 @@
  *
  * Remotes expected:
  *   upstream → https://github.com/vitormenoli/agent-office-3d.git
- *   origin   → Matthew's doodat-agent-office-3d fork
+ *   origin   → Matthew's dodat-agent-office-3d fork
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
-const patchFile = path.join(root, 'patches', 'doodat-local.json');
+const patchFile = path.join(root, 'patches', 'dodat-local.json');
 
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
@@ -188,14 +188,14 @@ function applyPatches() {
       applied++;
     } else {
       skipped++;
-      log('TopBar already matches doodat transforms (or patterns not found)');
+      log('TopBar already matches dodat transforms (or patterns not found)');
     }
   }
 
   log(`done: applied=${applied} already-applied=${skipped} misses=${missing}`);
   if (missing > 0 && !dryRun) {
     process.exitCode = 2;
-    log('Some replacements did not match — upstream text may have drifted. Update patches/doodat-local.json.');
+    log('Some replacements did not match — upstream text may have drifted. Update patches/dodat-local.json.');
   }
 }
 

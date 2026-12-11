@@ -16,11 +16,17 @@
  *     request a fix; on pass CoS posts (possibly adjusted) *as* the worker in the channel.
  */
 import {
+  appendAgentEvent,
+  queryAgentEvents,
+  type AgentEvent,
+} from './agent-event-store.ts';
+import {
   appendChannelMessage,
   readChannelLog,
   type ChannelLogRecord,
 } from './company-channel-log.ts';
 import {
+  getHierarchyFacade,
   MATTHEW_ID,
   resolveWhisperMode,
   resolveWhisperTarget,
@@ -28,22 +34,65 @@ import {
   type WhisperMode,
 } from './hierarchy.ts';
 import {
+  banterClaimsFalseLocation,
   composeAmbientBanter,
   composeSceneChangeReactions,
+  defaultGroundingFor,
+  enforceBanterGrounded,
+  enforceBanterSpeakable,
+  isBanterSpeakable,
+  looksLikeBanterTraitLeak,
   looksLikeMetaChatBanter,
+  type BanterGrounding,
   type SceneChangeEvent,
 } from './ambient-banter.ts';
+import {
+  cosRoutesFromReport,
+  formatQualityReportForCos,
+  looksLikeRawToolCallDump,
+  reviewChannelTranscript,
+} from './channel-quality.ts';
+import { AGENT_ICONS, agentIconFor, DEFAULT_AGENT_ICON } from './agent-icons.ts';
+import {
+  chooseEmote,
+  isFaceEmote,
+  NEUTRAL_FACE_EMOTE,
+  sanitizeFaceEmote,
+  SPEAK_EMOTES,
+  stripNonFaceEmoji,
+} from './face-emotes.ts';
+import { parseFounderIntents } from './founder-intents.ts';
 import { evaluateMentionReply, extractMentions } from './mention-reply.ts';
+import { ChannelNotifyInbox } from './channel-notify.ts';
+import { formatLlmVitalsForChannel, getLlmVitals } from './llm-metrics.ts';
 import {
   csuiteName,
   inferSpecialty,
   isCsuiteSpecialty,
+  QUALITY_OFFICER_ID,
+  QUALITY_OFFICER_NAME,
+  WATCH_OFFICER_ID,
+  WATCH_OFFICER_NAME,
   type AgentPool,
   type AgentSpecialty,
 } from './pool.ts';
-import { inferWorkspaceIntent } from './workspace-intent.ts';
 import type { PendingWhisper } from './whisper-inbox.ts';
-import { DOODAT_SITE_URL, inferWorkModeIntent, type WorkMode } from './work-mode.ts';
+import { DODAT_SITE_URL, type WorkMode } from './work-mode.ts';
+
+/** @deprecated Use AGENT_ICONS — identity is icons; faces are mood-only. */
+export const AGENT_FACES = AGENT_ICONS;
+
+export {
+  AGENT_ICONS,
+  agentIconFor,
+  DEFAULT_AGENT_ICON,
+  chooseEmote,
+  isFaceEmote,
+  NEUTRAL_FACE_EMOTE,
+  sanitizeFaceEmote,
+  SPEAK_EMOTES,
+  stripNonFaceEmoji,
+};
 
 /** Known voice / external relays that may post as Matthew with permission. */
 export const GROK_BUILD_RELAY = {
@@ -68,10 +117,31 @@ export type TaskEnqueuer = {
   /** Soft / blocking whisper delivery into the agent loop inbox. */
   deliverWhisper?(w: PendingWhisper): BlockEscalationReport | null;
   addressBlockingWhisper?(agentId: string, whisperId?: string): boolean;
+  /** Live 3D station / place for grounded banter (optional). */
+  getBanterGrounding?(agentId: string): BanterGrounding | null;
+  /** Mid-task drain of channel lines this agent chose to read after a broadcast ping. */
+  drainChannelNotices?(agentId: string): string | null;
 };
 
-/** Single shipped channel; future splits keep this id or add siblings. */
-export type ChatChannelId = 'office';
+/**
+ * WoW-style company chat channels.
+ * - office: main company channel (Matthew ↔ CoS ↔ crew)
+ * - founder: Matthew's founder-room channel
+ * - uplift: Uplift room (Watch Officer critical gatherings)
+ * - cos-rec: CoS rec / backups room (standby Chiefs of Staff)
+ */
+export type ChatChannelId = 'office' | 'founder' | 'uplift' | 'cos-rec';
+
+export const CHAT_CHANNELS: ReadonlyArray<{
+  id: ChatChannelId;
+  label: string;
+  short: string;
+}> = [
+  { id: 'office', label: 'office company', short: 'Company' },
+  { id: 'founder', label: 'my office', short: 'My office' },
+  { id: 'uplift', label: 'uplift', short: 'Uplift' },
+  { id: 'cos-rec', label: 'backups', short: 'Backups' },
+] as const;
 
 /** Soft tags for future multi-channel views without a schema rewrite. */
 export type ChatTag =
@@ -85,15 +155,16 @@ export type ChatTag =
   | 'relay'
   | 'review'
   | 'founder'
-  | 'mention-reply';
+  | 'mention-reply'
+  | 'aside';
 
-export type ChatKind = 'say' | 'emote' | 'task' | 'system';
+export type ChatKind = 'say' | 'emote' | 'task' | 'system' | 'aside';
 
 export interface OfficeChatMessage {
   id: string;
   ts: number;
   kind: ChatKind;
-  /** Logical channel — always `office` for now (split-ready). */
+  /** Logical channel (office / founder / uplift / cos-rec). */
   channel: ChatChannelId;
   /** Filter/split hints (task vs banter, etc.). */
   tags: ChatTag[];
@@ -102,7 +173,10 @@ export interface OfficeChatMessage {
   /** Pool session id when from an agent; "matthew" for the user (author id). */
   fromId: string;
   text: string;
-  /** Expressive face glyph shown left of the bubble. */
+  /**
+   * Identity icon (role glyph) shown left of the bubble — never a face emoji.
+   * Mood faces live exclusively on `emote`.
+   */
   face: string;
   color: string;
   /**
@@ -121,130 +195,8 @@ export interface OfficeChatMessage {
   assignTo?: string;
 }
 
-/**
- * Face-only emote palette (no objects, animals, symbols, gestures).
- * Speakers pick randomly (optionally word-biased) — never a 1:1 role map.
- */
-export const SPEAK_EMOTES = [
-  '😀',
-  '😃',
-  '😄',
-  '😁',
-  '😊',
-  '🙂',
-  '😉',
-  '😌',
-  '😍',
-  '😎',
-  '🤓',
-  '🧐',
-  '🤔',
-  '🤨',
-  '😐',
-  '😑',
-  '😶',
-  '🙄',
-  '😏',
-  '😣',
-  '😥',
-  '😮',
-  '😯',
-  '😲',
-  '😳',
-  '🥺',
-  '😢',
-  '😭',
-  '😤',
-  '😠',
-  '😡',
-  '🤬',
-  '🤯',
-  '🥴',
-  '😵',
-  '😴',
-  '🥱',
-  '😷',
-  '🤒',
-  '🤕',
-  '🤢',
-  '🤮',
-  '🤧',
-  '🥵',
-  '🥶',
-  '😅',
-  '😆',
-  '🤣',
-  '😂',
-  '😇',
-  '🥳',
-  '🫡',
-  '🫣',
-  '🫢',
-  '🤫',
-  '🤭',
-  '🫠',
-  '😬',
-  '😓',
-  '😞',
-  '😔',
-  '😟',
-  '😕',
-  '🙁',
-  '☹️',
-  '😮‍💨',
-] as const;
-
-const FACE_EMOTE_SET = new Set<string>(SPEAK_EMOTES);
-
-/** Agent (or Matthew) chooses a face emote for this message — random, lightly word-biased. */
-export function chooseEmote(text: string): string {
-  const pool: string[] = [...SPEAK_EMOTES];
-  if (/thank|cheers|nice|great|love|happy/i.test(text)) {
-    pool.push('😊', '😄', '😁', '😍', '🥳', '😇');
-  }
-  if (/done|ship|finish|ready|landed|shipped|success/i.test(text)) {
-    pool.push('😊', '😄', '🥳', '😎', '😌');
-  }
-  if (/think|hmm|wonder|maybe|consider/i.test(text)) {
-    pool.push('🤔', '🧐', '🤨', '😐');
-  }
-  if (/watch|look|see|monitor|surprise/i.test(text)) {
-    pool.push('😮', '😯', '😲', '😳', '🫣');
-  }
-  if (/fix|bug|broke|fail|error|angry/i.test(text)) {
-    pool.push('😅', '😬', '😣', '😤', '😠', '🤯');
-  }
-  if (/coffee|break|lunch|tired|sleep/i.test(text)) {
-    pool.push('😴', '🥱', '😌', '😮‍💨');
-  }
-  if (/sad|sorry|miss/i.test(text)) {
-    pool.push('😢', '😞', '😔', '🥺');
-  }
-  const facePool = pool.filter((e) => FACE_EMOTE_SET.has(e));
-  const pickFrom = facePool.length ? facePool : [...SPEAK_EMOTES];
-  return pickFrom[Math.floor(Math.random() * pickFrom.length)]!;
-}
-
-/** True when the glyph is in the shared face-only palette (tests / guards). */
-export function isFaceEmote(emote: string): boolean {
-  return FACE_EMOTE_SET.has(emote);
-}
-
-const FACES: Record<string, string> = {
-  matthew: '🧐',
-  'pool-ceo': '🧐',
-  'pool-cos': '📋',
-  'pool-cfo': '💹',
-  'pool-coo': '⚙️',
-  'pool-cto': '🛠️',
-  'pool-cio': '📚',
-  'pool-cmo': '📣',
-  'pool-chro': '🫶',
-  'pool-coder': '💻',
-  'pool-watcher': '👀',
-  'pool-reviewer': '🔎',
-  system: '⬡',
-};
+/** Identity icons keyed by agent id. */
+const FACES = AGENT_ICONS;
 
 const COLORS: Record<string, string> = {
   matthew: '#E8C547',
@@ -256,6 +208,9 @@ const COLORS: Record<string, string> = {
   'pool-cio': '#C084FC',
   'pool-cmo': '#F472B6',
   'pool-chro': '#FBBF24',
+  'pool-ethics': '#C4B5FD',
+  'pool-sentinel': '#94A3B8',
+  'pool-quality': '#A3E8A3',
   'pool-coder': '#6EE7D8',
   'pool-watcher': '#FFB36B',
   'pool-reviewer': '#7FB8FF',
@@ -275,10 +230,15 @@ const EMOTES: Record<string, string> = {
 const MAX_LOG = 200;
 const USER_COOLDOWN_MS = 800;
 const AGENT_BANTER_COOLDOWN_MS = 4_000;
-/** Ambient freeform banter — independent of workspace / doodat / quality gate. */
+/** Ambient freeform banter — independent of workspace / dodat / quality gate. */
 const AMBIENT_MIN_MS = 14_000;
 const AMBIENT_JITTER_MS = 18_000;
+/** Chief Watch Officer LLM vitals cadence (latency / throughput / errors). */
+const LLM_VITALS_MS = 120_000;
 const DEFAULT_CHANNEL: ChatChannelId = 'office';
+
+/** Soft tags for self-talk / patrol probes shown in the Wisp tab. */
+export type WhisperTag = 'self' | 'patrol' | 'banter';
 
 export interface WhisperMessage {
   id: string;
@@ -290,17 +250,39 @@ export interface WhisperMessage {
   text: string;
   mode: WhisperMode;
   emote?: string;
+  /** Optional labels (self / patrol / banter) for the Wisp panel. */
+  tags?: WhisperTag[];
+}
+
+/** Map a store event back to the whisper-tab shape. */
+export function eventToWhisperMessage(ev: AgentEvent): WhisperMessage {
+  return {
+    id: ev.id,
+    ts: ev.ts,
+    from: ev.fromId ?? ev.agentId,
+    fromId: ev.fromId ?? ev.agentId,
+    to: ev.toId ?? ev.agentId,
+    toId: ev.toId ?? ev.agentId,
+    text: ev.text,
+    mode: ev.mode === 'blocking' ? 'blocking' : 'soft',
+    emote: ev.emote ?? undefined,
+    tags: ev.tags as WhisperTag[] | undefined,
+  };
 }
 
 export class OfficeChat {
   private log: OfficeChatMessage[] = [];
-  private whispers: WhisperMessage[] = [];
   private lastUserAt = 0;
   private lastBanterAt = 0;
   private listeners = new Set<(m: OfficeChatMessage) => void>();
+  /** Live SSE / WS fan-out only — history is agent-event-store, not a RAM ring. */
   private whisperListeners = new Set<(m: WhisperMessage) => void>();
   private ambientTimer: ReturnType<typeof setTimeout> | null = null;
+  private llmVitalsTimer: ReturnType<typeof setTimeout> | null = null;
   private ambientStopped = false;
+  private lastLlmVitalsAt = 0;
+  /** Universal chat ping inbox — notify all, then per-agent read/ignore. */
+  readonly channelNotify = new ChannelNotifyInbox();
 
   constructor(
     private readonly pool: AgentPool,
@@ -316,6 +298,7 @@ export class OfficeChat {
       color: COLORS.system,
     });
     this.scheduleAmbientBanter();
+    this.scheduleLlmVitals();
   }
 
   /** Stop the idle banter ticker (tests / shutdown). */
@@ -325,6 +308,41 @@ export class OfficeChat {
       clearTimeout(this.ambientTimer);
       this.ambientTimer = null;
     }
+    if (this.llmVitalsTimer) {
+      clearTimeout(this.llmVitalsTimer);
+      this.llmVitalsTimer = null;
+    }
+  }
+
+  /** Periodic LLM runtime vitals from Chief Watch Officer → company channel (CoS-facing). */
+  private scheduleLlmVitals(): void {
+    if (this.ambientStopped) return;
+    this.llmVitalsTimer = setTimeout(() => {
+      this.llmVitalsTimer = null;
+      try {
+        this.tickLlmVitals();
+      } finally {
+        this.scheduleLlmVitals();
+      }
+    }, LLM_VITALS_MS);
+  }
+
+  tickLlmVitals(now = Date.now()): OfficeChatMessage | null {
+    if (this.ambientStopped) return null;
+    if (now - this.lastLlmVitalsAt < LLM_VITALS_MS - 1_000) return null;
+    const vitals = getLlmVitals(now);
+    // Stay quiet until we have real samples — avoid spam on cold start.
+    if (vitals.sampleCount === 0) return null;
+    this.lastLlmVitalsAt = now;
+    return this.push({
+      kind: 'say',
+      tags: ['banter', 'review'],
+      from: WATCH_OFFICER_NAME,
+      fromId: WATCH_OFFICER_ID,
+      text: formatLlmVitalsForChannel(vitals),
+      face: agentIconFor(WATCH_OFFICER_ID),
+      color: COLORS[WATCH_OFFICER_ID] || '#94A3B8',
+    });
   }
 
   private scheduleAmbientBanter(): void {
@@ -341,7 +359,7 @@ export class OfficeChat {
   }
 
   /**
-   * Idle side-chat among the crew. Not gated on workspace or doodat mode.
+   * Idle side-chat among the crew. Not gated on workspace or dodat mode.
    * Room-aware, role-voiced, dark-empath — never meta about the channel UI.
    */
   tickAmbientBanter(now = Date.now(), rng = Math.random): OfficeChatMessage | null {
@@ -351,34 +369,41 @@ export class OfficeChat {
     const idle = present.filter((m) => m.status === 'idle' && m.id !== 'pool-ceo');
     if (!idle.length) return null;
     const speaker = idle[Math.floor(rng() * idle.length)]!;
-    const seedEmote = chooseEmote(speaker.roleLabel);
+    const seedEmote = sanitizeFaceEmote(chooseEmote(speaker.roleLabel));
+    // Live station from runner when available; otherwise conservative desk ground.
+    const grounding =
+      this.runner.getBanterGrounding?.(speaker.id) ?? defaultGroundingFor(speaker);
     let line = composeAmbientBanter({
       speaker,
       present,
       workMode: this.runner.getWorkMode(),
       workspace: this.runner.getWorkspace(),
+      grounding,
       emote: seedEmote,
       rng,
     });
-    if (looksLikeMetaChatBanter(line.text)) {
-      line = composeAmbientBanter({
-        speaker,
-        present,
-        workMode: this.runner.getWorkMode(),
-        workspace: this.runner.getWorkspace(),
-        emote: seedEmote,
-        rng,
-      });
+    // Hard channel gate — trait leaks / meta / false locations never post.
+    if (
+      !isBanterSpeakable(line.text) ||
+      looksLikeMetaChatBanter(line.text) ||
+      banterClaimsFalseLocation(line.text, grounding)
+    ) {
+      line = {
+        ...line,
+        text: enforceBanterGrounded(line.text, grounding, rng),
+      };
     }
-    const emote = chooseEmote(line.text) || seedEmote;
+    if (!isBanterSpeakable(line.text) || banterClaimsFalseLocation(line.text, grounding)) return null;
+    const emote = sanitizeFaceEmote(chooseEmote(line.text) || seedEmote);
     this.lastBanterAt = now;
     return this.push({
       kind: 'say',
       tags: ['banter'],
+      channel: channelForBanter(speaker.id, grounding),
       from: speaker.name,
       fromId: speaker.id,
       text: line.text,
-      face: FACES[speaker.id] || '🙂',
+      face: agentIconFor(speaker.id),
       color: COLORS[speaker.id] || '#94A3B8',
       emote,
     });
@@ -399,7 +424,7 @@ export class OfficeChat {
           from: r.name,
           fromId: r.id,
           text: r.text,
-          face: FACES[r.id] || '🙂',
+          face: agentIconFor(r.id),
           color: COLORS[r.id] || '#94A3B8',
           emote: chooseEmote(r.text),
         }),
@@ -415,9 +440,17 @@ export class OfficeChat {
   }
 
   list(limit = 100, channel: ChatChannelId = DEFAULT_CHANNEL): OfficeChatMessage[] {
-    // Single shipped channel — avoid filter+alloc on every status poll.
-    if (channel === DEFAULT_CHANNEL) return this.log.slice(-limit);
     return this.log.filter((m) => m.channel === channel).slice(-limit);
+  }
+
+  /** All channels' recent messages (for clients that filter client-side). */
+  listAll(limit = 200): OfficeChatMessage[] {
+    return this.log.slice(-limit);
+  }
+
+  /** Clear RAM live feed only — disk history stays in the active realm logs. */
+  clearLiveLog(): void {
+    this.log = [];
   }
 
   /** Append-only on-disk history (never truncated). */
@@ -425,13 +458,155 @@ export class OfficeChat {
     return readChannelLog(this.runner.getWorkspace(), undefined, limit);
   }
 
-  listWhispers(limit = 100): WhisperMessage[] {
-    return this.whispers.slice(-limit);
+  /**
+   * Whisper tab / panel history — sole source is the durable agent-event-store
+   * (types whisper|banter), newest last. Pass `agentId` to use the store's
+   * agent index (fromId/toId/agentId).
+   */
+  listWhispers(limit = 100, agentId?: string): WhisperMessage[] {
+    const events = queryAgentEvents({
+      type: ['whisper', 'banter'],
+      agentId: agentId?.trim() || undefined,
+      limit: Math.max(1, limit),
+      order: 'desc',
+    });
+    return events.map((ev) => this.hydrateWhisperEvent(ev)).reverse();
+  }
+
+  private hydrateWhisperEvent(ev: AgentEvent): WhisperMessage {
+    const base = eventToWhisperMessage(ev);
+    const fromId = base.fromId;
+    const toId = base.toId;
+    const fromName =
+      fromId === MATTHEW_ID
+        ? 'Founder & CEO'
+        : (this.pool.get(fromId)?.name ?? fromId);
+    const toName =
+      toId === MATTHEW_ID
+        ? 'Founder & CEO'
+        : (this.pool.get(toId)?.name ?? toId);
+    return { ...base, from: fromName, to: toName };
+  }
+
+  /**
+   * Persist via appendAgentEvent, then fan out to live listeners.
+   * No secondary history array — listWhispers / quality audit read the store.
+   */
+  private appendAndNotifyWhisper(
+    whisper: WhisperMessage,
+    type: 'whisper' | 'banter',
+  ): void {
+    appendAgentEvent({
+      id: whisper.id,
+      type,
+      agentId: whisper.fromId,
+      ts: whisper.ts,
+      text: whisper.text,
+      fromId: whisper.fromId,
+      toId: whisper.toId,
+      mode: whisper.mode,
+      emote: whisper.emote ?? null,
+      tags: whisper.tags,
+    });
+    for (const fn of this.whisperListeners) fn(whisper);
   }
 
   subscribeWhispers(fn: (m: WhisperMessage) => void): () => void {
     this.whisperListeners.add(fn);
     return () => this.whisperListeners.delete(fn);
+  }
+
+  /**
+   * Soft self-whisper — agent talking to themselves (patrol probes, object self-talk).
+   * Stored in the whisper log for the Wisp tab; never posted to the company channel.
+   * Does not deliver into the agent-loop inbox (observer / self-talk only).
+   * Hierarchy `canWhisper(self)` is false by design — this path bypasses that check.
+   */
+  postSelfAside(
+    agentId: string,
+    text: string,
+    opts: { tags?: WhisperTag[] } = {},
+  ): WhisperMessage | null {
+    const member = this.pool.get(agentId) ?? this.pool.list().find((m) => m.id === agentId);
+    if (!member) return null;
+    const cleaned = stripNonFaceEmoji(text.trim()).slice(0, 220);
+    if (!cleaned) return null;
+    const tags: WhisperTag[] = opts.tags?.length ? [...opts.tags] : ['self', 'banter'];
+    if (!tags.includes('self')) tags.unshift('self');
+    const whisper: WhisperMessage = {
+      id: `wsp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      ts: Date.now(),
+      from: member.name,
+      fromId: member.id,
+      to: member.name,
+      toId: member.id,
+      text: cleaned,
+      mode: 'soft',
+      emote: sanitizeFaceEmote(chooseEmote(cleaned)),
+      tags,
+    };
+    this.appendAndNotifyWhisper(whisper, 'banter');
+    return whisper;
+  }
+
+  /**
+   * Company-visible handoff when a dodat patrol finding becomes a tracked task.
+   */
+  announcePatrolEscalation(opts: {
+    fromAgentId: string;
+    findingSummary: string;
+    severity: 'warn' | 'critical';
+    agentId: string;
+    agentName: string;
+    taskId: string;
+    taskPreview: string;
+  }): OfficeChatMessage {
+    const finder = this.pool.get(opts.fromAgentId);
+    const finderName = finder?.name ?? opts.fromAgentId;
+    return this.push({
+      kind: 'task',
+      tags: ['task', 'patrol'],
+      from: 'Chief of Staff',
+      fromId: 'pool-cos',
+      text: `Patrol ${opts.severity}: ${finderName} flagged “${opts.findingSummary}” — assigned to ${opts.agentName} (${opts.taskId}). ${opts.taskPreview.slice(0, 100)}`,
+      face: FACES['pool-cos'],
+      color: COLORS['pool-cos'],
+      assignTo: opts.agentId,
+    });
+  }
+
+  /**
+   * Urgent CoS → Matthew escalation (beyond staff power). Slack is optional.
+   */
+  announceFounderEscalation(
+    esc: {
+      subject: string;
+      rundown: string;
+      attempted: string;
+      recommendation: string;
+      severity?: 'urgent' | 'critical';
+      source?: string;
+    },
+    slackArmed: boolean,
+  ): OfficeChatMessage {
+    const sev = (esc.severity ?? 'urgent').toUpperCase();
+    const slackNote = slackArmed ? 'Slack ping armed.' : 'Slack webhook unset — channel only.';
+    return this.push({
+      kind: 'say',
+      tags: ['task', 'review'],
+      from: 'Chief of Staff',
+      fromId: 'pool-cos',
+      text: [
+        `${sev} escalation → Matthew: ${esc.subject}`,
+        `Found: ${esc.rundown.slice(0, 160)}`,
+        `Stuck: ${esc.attempted.slice(0, 160)}`,
+        `Recommend: ${esc.recommendation.slice(0, 160)}`,
+        slackNote,
+      ].join(' · '),
+      face: FACES['pool-cos'],
+      color: COLORS['pool-cos'],
+      assignTo: 'matthew',
+    });
   }
 
   /**
@@ -483,9 +658,7 @@ export class OfficeChat {
       mode: modeRes.mode,
       emote: chooseEmote(text),
     };
-    this.whispers.push(whisper);
-    if (this.whispers.length > 200) this.whispers.splice(0, this.whispers.length - 200);
-    for (const fn of this.whisperListeners) fn(whisper);
+    this.appendAndNotifyWhisper(whisper, 'whisper');
 
     const pending = {
       id: whisper.id,
@@ -616,7 +789,10 @@ export class OfficeChat {
       ...relay,
     });
 
-    const cosMsgs = await this.chiefOfStaffHandle(text, opts);
+    // Standby circuit breaker: queue while promoting; serve on elected replica.
+    const cosMsgs = await getHierarchyFacade().standby.runProtected(() =>
+      this.chiefOfStaffHandle(text, opts),
+    );
     return {
       ok: true,
       messages: [userMsg, ...cosMsgs],
@@ -628,6 +804,7 @@ export class OfficeChat {
   /**
    * CoS reads plain chat: workspace intent → work dispatch → guarded banter.
    * Workers never answer Matthew directly — only CoS speaks back to him here.
+   * Invoked only through `standby.runProtected` (see postUser).
    */
   private async chiefOfStaffHandle(
     text: string,
@@ -646,24 +823,23 @@ export class OfficeChat {
         ? ` (Matthew via ${opts.relayLabel ?? opts.relayVia})`
         : '';
 
-    const modeIntent = inferWorkModeIntent(text);
-    if (modeIntent.action === 'doodat') {
-      this.runner.setWorkMode('doodat');
+    // Multi-part founder messages: extract EVERY distinct request, then fulfill each.
+    const intents = parseFounderIntents(text, { forceTask: opts.forceTask });
+
+    if (intents.workMode.action === 'dodat') {
+      this.runner.setWorkMode('dodat');
       out.push(
         this.push({
           kind: 'say',
           tags: ['mode'],
           from: 'Chief of Staff',
           fromId: 'pool-cos',
-          text: `Doodat mode on — the crew works the live site at ${DOODAT_SITE_URL}. Chalkboard hides; LED TV takes the wall. Workspace path does not apply.`,
+          text: `Dodat mode on — the crew works the live site at ${DODAT_SITE_URL}. Workspace path does not apply.`,
           face: FACES['pool-cos'],
           color: COLORS['pool-cos'],
         }),
       );
-      if (!opts.forceTask && !looksLikeWorkBeyondWorkspace(text) && !/\b(fix|build|check|probe|audit)\b/i.test(text)) {
-        return out;
-      }
-    } else if (modeIntent.action === 'repo') {
+    } else if (intents.workMode.action === 'repo') {
       this.runner.setWorkMode('repo');
       out.push(
         this.push({
@@ -678,11 +854,9 @@ export class OfficeChat {
           color: COLORS['pool-cos'],
         }),
       );
-      if (!opts.forceTask && !looksLikeWorkBeyondWorkspace(text)) return out;
     }
 
-    const wsIntent = inferWorkspaceIntent(text);
-    if (wsIntent.action === 'clear') {
+    if (intents.workspace.action === 'clear') {
       this.runner.setWorkspace(null);
       out.push(
         this.push({
@@ -695,10 +869,8 @@ export class OfficeChat {
           color: COLORS['pool-cos'],
         }),
       );
-      return out;
-    }
-    if (wsIntent.action === 'set') {
-      const locked = this.runner.setWorkspace(wsIntent.path);
+    } else if (intents.workspace.action === 'set') {
+      const locked = this.runner.setWorkspace(intents.workspace.path);
       out.push(
         this.push({
           kind: 'say',
@@ -710,16 +882,16 @@ export class OfficeChat {
           color: COLORS['pool-cos'],
         }),
       );
-      if (!opts.forceTask && !looksLikeWorkBeyondWorkspace(text)) return out;
     }
 
-    const specialty = inferSpecialty(text);
-    const looksLikeWork =
-      opts.forceTask ||
-      specialty !== 'general' ||
-      /\b(please|need|can you|could you|assign|do|fix|build|make|write|check|review|watch)\b/i.test(text);
+    // Quality audit is independent of workspace — always run when requested.
+    if (intents.qualityAudit) {
+      out.push(...this.runQualityAudit({ relayNote }));
+    }
 
-    if (!looksLikeWork) {
+    // Pure workspace/mode/audit messages stop here (no task dispatch).
+    if (!intents.wantsTask && !opts.forceTask) {
+      if (out.length) return out;
       if (Date.now() - this.lastBanterAt < AGENT_BANTER_COOLDOWN_MS) {
         out.push(
           this.push({
@@ -753,6 +925,7 @@ export class OfficeChat {
       return out;
     }
 
+    // Task dispatch still needs a repo workspace (unless dodat).
     if (this.runner.getWorkMode() === 'repo' && !this.runner.getWorkspace()) {
       out.push(
         this.push({
@@ -761,8 +934,8 @@ export class OfficeChat {
           from: 'Chief of Staff',
           fromId: 'pool-cos',
           text: relayNote
-            ? `Got it${relayNote}. No workspace locked yet — paste a full folder path, or say doodat.ai for live-site mode.`
-            : 'No workspace locked yet. Tell me which folder (paste a full path), or say doodat.ai to switch to live-site mode.',
+            ? `Got it${relayNote}. No workspace locked yet — paste a full folder path, or say dodat.ai for live-site mode.`
+            : 'No workspace locked yet. Tell me which folder (paste a full path), or say dodat.ai to switch to live-site mode.',
           face: FACES['pool-cos'],
           color: COLORS['pool-cos'],
         }),
@@ -772,6 +945,7 @@ export class OfficeChat {
 
     // Matthew → CoS only. CoS may self-handle light C-suite hats in chat, or delegate
     // to one of the six (fromCos). Hands-on coder/watcher/reviewer still via CoS routing.
+    const specialty = intents.specialty;
     const route = resolveCosRoute(specialty);
     out.push(
       this.push({
@@ -876,6 +1050,15 @@ export class OfficeChat {
     const draft = detail?.trim()
       ? detail.replace(/^rounds=\d+\s*/, '').trim() || 'Done.'
       : 'Done.';
+    // Model sometimes emits a JSON tool stub as plain text (no_tools path). Never
+    // relay that — skip the channel silently and ask for a human-readable rewrite.
+    if (looksLikeRawToolCallDump(draft)) {
+      this.runner.requestWorkerFix?.(
+        agentId,
+        'rewrite in plain language — do not dump raw tool-call JSON into chat',
+      );
+      return;
+    }
     this.reviewAndRelay(agentName, agentId, draft, { tags: ['task', 'progress', 'relay'] });
   }
 
@@ -909,10 +1092,92 @@ export class OfficeChat {
       from: agentName,
       fromId: agentId,
       text: gate.text,
-      face: FACES[agentId] || '🙂',
+      face: agentIconFor(agentId),
       color: COLORS[agentId] || '#94A3B8',
       assignTo: opts.assignTo,
     });
+  }
+
+  /**
+   * Chief Quality Officer audits the live transcript and reports to CoS.
+   * CoS routes fixes (or escalates to Founder for systemic wiring).
+   */
+  private runQualityAudit(opts: { relayNote: string }): OfficeChatMessage[] {
+    const report = reviewChannelTranscript(
+      this.log.map((m) => ({
+        id: m.id,
+        fromId: m.fromId,
+        text: m.text,
+        emote: m.emote,
+        face: m.face,
+        kind: m.kind,
+        tags: m.tags,
+      })),
+      {
+        // Recent whisper|banter from the durable store (not a RAM ring).
+        whispers: this.listWhispers(80).map((w) => ({
+          fromId: w.fromId,
+          toId: w.toId,
+          text: w.text,
+          mode: w.mode,
+        })),
+      },
+    );
+    const out: OfficeChatMessage[] = [];
+    out.push(
+      this.push({
+        kind: 'say',
+        tags: ['review', 'task'],
+        from: QUALITY_OFFICER_NAME,
+        fromId: QUALITY_OFFICER_ID,
+        text: formatQualityReportForCos(report),
+        face: agentIconFor(QUALITY_OFFICER_ID),
+        color: COLORS[QUALITY_OFFICER_ID] || '#A3E8A3',
+      }),
+    );
+    const routes = cosRoutesFromReport(report);
+    const routeText = report.escalateToFounder
+      ? `Taking Quality's report${opts.relayNote}. Health ${report.healthScore}/100 — escalating systemic wiring to Founder & CEO.`
+      : routes.length
+        ? `Taking Quality's report${opts.relayNote}. Health ${report.healthScore}/100 — routing ${routes
+            .slice(0, 3)
+            .map((r) => r.to)
+            .join(', ')}.`
+        : `Taking Quality's report${opts.relayNote}. Health ${report.healthScore}/100 — channel looks clean.`;
+    out.push(
+      this.push({
+        kind: 'say',
+        tags: ['review'],
+        from: 'Chief of Staff',
+        fromId: 'pool-cos',
+        text: routeText,
+        face: FACES['pool-cos'],
+        color: COLORS['pool-cos'],
+      }),
+    );
+    // Persist last report on the message tags via a structured system line for operators.
+    out.push(
+      this.push({
+        kind: 'system',
+        tags: ['review', 'system'],
+        from: QUALITY_OFFICER_NAME,
+        fromId: QUALITY_OFFICER_ID,
+        text: JSON.stringify({
+          type: 'channel_quality_report',
+          healthScore: report.healthScore,
+          leakIncidents: report.leakIncidents,
+          nonFaceEmoteIncidents: report.nonFaceEmoteIncidents,
+          malformedIncidents: report.malformedIncidents,
+          mentionReplyRate: report.mentionReplyRate,
+          responseLatencyMs: report.responseLatencyMs,
+          escalateToFounder: report.escalateToFounder,
+          findings: report.findings.slice(0, 12),
+        }),
+        face: agentIconFor(QUALITY_OFFICER_ID),
+        color: COLORS[QUALITY_OFFICER_ID] || '#A3E8A3',
+      }),
+    );
+    return out;
   }
 
   private banterReply(text: string): string {
@@ -975,13 +1240,31 @@ export class OfficeChat {
       skipMentionFanout?: boolean;
     },
   ): OfficeChatMessage {
-    const text = partial.text.slice(0, 500);
+    const isAside = partial.kind === 'aside' || Boolean(partial.tags?.includes('aside'));
+    // Asides are authored self-talk. Do not rewrite them through the banter fallback.
+    const isBanter = Boolean(partial.tags?.includes('banter')) && !isAside;
+    // Speakable chat stays short; system payloads (e.g. channel_quality_report JSON) need room.
+    const textCap = partial.kind === 'system' ? 8_000 : 500;
+    let text = stripNonFaceEmoji(partial.text.slice(0, textCap));
+    if (isBanter) {
+      // Absolute last line of defense — never post trait-leak banter.
+      if (looksLikeBanterTraitLeak(text) || !isBanterSpeakable(text)) {
+        text = enforceBanterSpeakable(text, 'the office', 'taking a quiet beat');
+      }
+      if (looksLikeBanterTraitLeak(text)) {
+        text = 'Taking a quiet beat.';
+      }
+    }
     const wantsEmote =
       partial.emote !== undefined
         ? partial.emote
         : partial.kind !== 'system' && partial.fromId !== 'system'
           ? chooseEmote(text)
           : undefined;
+    const emote =
+      wantsEmote === undefined || wantsEmote === ''
+        ? undefined
+        : sanitizeFaceEmote(wantsEmote);
     const m: OfficeChatMessage = {
       id: `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       ts: partial.ts ?? Date.now(),
@@ -991,9 +1274,10 @@ export class OfficeChat {
       from: partial.from,
       fromId: partial.fromId,
       text,
-      face: partial.face,
+      // Identity icon — do not run through face-emote sanitizer (that would force 🙂).
+      face: partial.face && !isFaceEmote(partial.face) ? partial.face : agentIconFor(partial.fromId),
       color: partial.color,
-      emote: wantsEmote || undefined,
+      emote,
       relayVia: partial.relayVia,
       relayLabel: partial.relayLabel,
       assignTo: partial.assignTo,
@@ -1005,10 +1289,58 @@ export class OfficeChat {
     void appendChannelMessage(m, this.runner.getWorkspace()).catch(() => {
       /* disk full / permission — live chat still works */
     });
+    // Broadcast ping to every agent first — before mention filtering / read decisions.
+    this.broadcastChannelPing(m);
     if (!partial.skipMentionFanout) {
       this.considerMentionReplies(m);
     }
     return m;
+  }
+
+  /**
+   * Universal notification: every pool agent (busy or idle) is pinged that a new
+   * channel line exists. Read vs ignore is decided per-agent afterward.
+   */
+  broadcastChannelPing(m: OfficeChatMessage, rng?: () => number): void {
+    if (m.fromId === 'system' && m.kind === 'system') return;
+    const agents = this.pool.list().map((member) => {
+      const grounding = this.runner.getBanterGrounding?.(member.id);
+      const activity =
+        grounding?.activity?.includes('key') || grounding?.activity?.includes('tapping')
+          ? 'type'
+          : grounding?.activity?.includes('score')
+            ? 'play'
+            : grounding?.stationId
+              ? 'work'
+              : member.status === 'idle'
+                ? 'idle'
+                : 'work';
+      return {
+        id: member.id,
+        status: member.status,
+        activity,
+      };
+    });
+    this.channelNotify.broadcast(
+      {
+        messageId: m.id,
+        channel: m.channel,
+        fromId: m.fromId,
+        from: m.from,
+        kind: m.kind,
+        textPreview: m.text.slice(0, 240),
+        ts: m.ts,
+      },
+      agents,
+      rng,
+    );
+  }
+
+  /** Drain channel lines this agent chose to read (after being pinged). */
+  drainChannelNotices(agentId: string): string | null {
+    const read = this.channelNotify.drainRead(agentId);
+    this.channelNotify.pruneIgnored(agentId);
+    return this.channelNotify.formatReadContext(read);
   }
 
   /**
@@ -1017,8 +1349,8 @@ export class OfficeChat {
    * Ambient banter lines that name someone go through the same path via push().
    */
   considerMentionReplies(source: OfficeChatMessage, rng?: () => number): OfficeChatMessage[] {
-    if (source.kind === 'system' || source.kind === 'emote') return [];
-    if (source.tags.includes('mention-reply')) return [];
+    if (source.kind === 'system' || source.kind === 'emote' || source.kind === 'aside') return [];
+    if (source.tags.includes('mention-reply') || source.tags.includes('aside')) return [];
     if (source.fromId === 'system') return [];
 
     const mentioned = extractMentions(source.text, source.fromId).slice(0, 2);
@@ -1046,7 +1378,7 @@ export class OfficeChat {
           from: hit.name,
           fromId: hit.id,
           text: decision.text,
-          face: FACES[hit.id] || '🙂',
+          face: agentIconFor(hit.id),
           color: COLORS[hit.id] || '#94A3B8',
           skipMentionFanout: true,
         }),
@@ -1066,6 +1398,10 @@ export function qualityGate(draft: string): { ok: true; text: string } | { ok: f
     return { ok: false, reason: 'dangerous content' };
   }
   if (/\b(fuck|shit|asshole)\b/i.test(raw)) return { ok: false, reason: 'language' };
+  // Raw tool-call JSON / fenced tool stubs must never relay as spoken channel text.
+  if (looksLikeRawToolCallDump(raw)) {
+    return { ok: false, reason: 'raw tool-call dump' };
+  }
   // Soft trim trailing stack-noise markers.
   const text = raw.replace(/\s+/g, ' ').replace(/\s+at\s+\S+\(\S+:\d+:\d+\)(\s+at\s+\S+\(\S+:\d+:\d+\))+$/i, '').trim();
   if (!text) return { ok: false, reason: 'empty after cleanup' };
@@ -1081,6 +1417,39 @@ function looksLikeWorkBeyondWorkspace(text: string): boolean {
     inferSpecialty(stripped) !== 'general' ||
     /\b(please|need|can you|could you|assign|fix|build|make|write|check|review|watch|implement|create)\b/i.test(stripped)
   );
+}
+
+/** Route ambient/banter into the room channel that matches live grounding. */
+export function channelForBanter(
+  speakerId: string,
+  grounding?: BanterGrounding | null,
+): ChatChannelId {
+  const station = grounding?.stationId?.toLowerCase() ?? '';
+  const place = grounding?.place?.toLowerCase() ?? '';
+  if (station.includes('uplift') || place.includes('uplift')) return 'uplift';
+  if (
+    station.includes('founder') ||
+    station.includes('matthew') ||
+    place.includes("matthew's desk") ||
+    place.includes('founder')
+  ) {
+    return 'founder';
+  }
+  if (
+    station.includes('cos') ||
+    station.includes('rec') ||
+    place.includes('cos rec') ||
+    place.includes('rec room') ||
+    speakerId.startsWith('cos-standby')
+  ) {
+    return 'cos-rec';
+  }
+  // Primary CoS idle chatter still lands on company unless grounded elsewhere.
+  return 'office';
+}
+
+export function isChatChannelId(v: unknown): v is ChatChannelId {
+  return v === 'office' || v === 'founder' || v === 'uplift' || v === 'cos-rec';
 }
 
 /**

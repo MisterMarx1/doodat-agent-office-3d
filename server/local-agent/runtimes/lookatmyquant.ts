@@ -14,7 +14,12 @@ export interface LamqDetectResult {
 
 function run(cmd: string, args: string[]): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, {
+      windowsHide: true,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { PATH: process.env.PATH ?? '' },
+    });
     let out = '';
     child.stdout?.on('data', (d) => {
       out += String(d);
@@ -40,7 +45,7 @@ export async function detectLookAtMyQuant(): Promise<LamqDetectResult> {
         cli: cmd,
         version: r.out.split('\n')[0]?.slice(0, 120) || 'detected',
         note:
-          'lamq CLI found, but the doodat office agent still talks to Ollama only. ' +
+          'lamq CLI found, but the dodat office agent still talks to Ollama only. ' +
           'A dedicated lamq adapter is not implemented yet.',
       };
     }

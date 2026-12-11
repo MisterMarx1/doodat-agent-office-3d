@@ -19,7 +19,7 @@ events*.jsonl
 workspace/
 workspace-e2e/
 workspace-smoke/
-.doodat-scratch/
+.dodat-scratch/
 # Append-only company channel log when no workspace is locked
 logs/
 # Generated per-agent JOB.md / MEMORY.md live under workspace/agents/ (already ignored)

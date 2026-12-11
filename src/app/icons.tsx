@@ -23,13 +23,37 @@ function Svg({ size = 16, children, ...rest }: IconProps & { children: ReactNode
   );
 }
 
-/** Brand mark (same drawing as public/favicon.svg, without the tile). */
+/**
+ * DODAT Fibonacci BrandMark (Toolkin HOME spiral + spin) — same geometry as
+ * dodatdotai `BrandMark motion="spin"` / `mountToolkinMark`, not the stem/pin glyph.
+ */
 export function LogoMark({ size = 22, ...rest }: IconProps) {
+  // Inline SMIL spin — viewBox matches Toolkin mark (0 0 220 220).
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" focusable="false" {...rest}>
-      <path d="M32 6 56 19.5v25L32 58 8 44.5v-25z" fill="none" stroke="#77DD77" strokeWidth="4.5" strokeLinejoin="round" />
-      <path d="M32 6v26m0 0 24-12.5M32 32 8 19.5M32 32v26" stroke="#77DD77" strokeWidth="3" opacity=".55" />
-      <circle cx="32" cy="32" r="5.5" fill="#77DD77" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 220 220"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+      {...rest}
+    >
+      <circle cx="110" cy="110" r="100" stroke="currentColor" strokeWidth="10" />
+      <g>
+        <animateTransform
+          attributeName="transform"
+          type="rotate"
+          from="0 110 110"
+          to="360 110 110"
+          dur="12s"
+          repeatCount="indefinite"
+        />
+        <circle cx="110" cy="73.6" r="63.6" stroke="currentColor" strokeWidth="8" />
+        <circle cx="137.28" cy="73.6" r="36.32" stroke="currentColor" strokeWidth="8" />
+        <circle cx="137.86" cy="90.19" r="19.72" stroke="currentColor" strokeWidth="8" />
+        <circle cx="126.57" cy="90.98" r="8.4" stroke="currentColor" strokeWidth="8" />
+      </g>
     </svg>
   );
 }

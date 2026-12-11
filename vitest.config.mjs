@@ -8,5 +8,6 @@ export default {
     include: ['tests/**/*.test.ts', 'tests/**/*.test.mjs', 'src/**/*.test.ts', 'src/**/*.test.tsx'],
     environment: 'node',
     testTimeout: 20000,
+    setupFiles: ['./tests/vitest.setup.ts'],
   },
 };

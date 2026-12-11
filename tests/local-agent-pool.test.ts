@@ -37,7 +37,11 @@ describe('AgentPool specialty routing', () => {
     expect(inferSpecialty('create hello.txt with hi')).toBe('coder');
     expect(inferSpecialty('say hello')).toBe('general');
     expect(inferSpecialty('disk capacity and budget resources')).toBe('cfo');
-    expect(inferSpecialty('tune chat quality and announce')).toBe('cmo');
+    expect(inferSpecialty('announce the launch and keep the tone bright')).toBe('cmo');
+    // Quality / sentinel / ethics cues beat generic audit|check|verify|review.
+    expect(inferSpecialty('channel health and chat quality wiring audit')).toBe('quality');
+    expect(inferSpecialty('audit office health and llm latency')).toBe('sentinel');
+    expect(inferSpecialty('review the conflict charter ruling')).toBe('ethics');
   });
 
   it('acquires matching idle specialist and marks busy', () => {
@@ -115,6 +119,15 @@ describe('workspace intent + initial resolve', () => {
     expect(inferWorkspaceIntent('clear the workspace')).toEqual({ action: 'clear' });
     expect(inferWorkspaceIntent(`we're working in C:\\coding\\demo now`).action).toBe('set');
     expect(inferWorkspaceIntent('hello team').action).toBe('none');
+    // Bare Lock + path (Founder multipath) — keep lock us / the crew to forms too.
+    const bareWin = inferWorkspaceIntent(String.raw`Lock C:\coding\other-project and give me a status report`);
+    expect(bareWin.action).toBe('set');
+    if (bareWin.action === 'set') expect(bareWin.path.toLowerCase()).toContain('other-project');
+    const bareUnix = inferWorkspaceIntent('Lock /coding/demo-repo please');
+    expect(bareUnix.action).toBe('set');
+    if (bareUnix.action === 'set') expect(bareUnix.path).toContain('/coding/demo-repo');
+    expect(inferWorkspaceIntent('lock us to C:\\coding\\crew-lock').action).toBe('set');
+    expect(inferWorkspaceIntent('lock the crew on C:\\coding\\crew-lock').action).toBe('set');
   });
 });
 
@@ -123,6 +136,13 @@ describe('CoS quality gate', () => {
     expect(qualityGate('').ok).toBe(false);
     expect(qualityGate('rm -rf /').ok).toBe(false);
     expect(qualityGate('Done — wrote hello.txt').ok).toBe(true);
+  });
+
+  it('blocks raw tool-call JSON dumps from relaying', () => {
+    const dump = '{ "name": "probe_dodat", "arguments": { "url": "https://dodat.ai/docs" } }';
+    const gate = qualityGate(dump);
+    expect(gate.ok).toBe(false);
+    if (!gate.ok) expect(gate.reason).toBe('raw tool-call dump');
   });
 });
 
@@ -136,7 +156,7 @@ describe('company channel ambient banter + emotes', () => {
         ws = p;
         return ws;
       },
-      getWorkspace: () => (mode === 'doodat' ? null : ws),
+      getWorkspace: () => (mode === 'dodat' ? null : ws),
       setWorkMode: (m: WorkMode) => {
         mode = m;
         return mode;
@@ -170,9 +190,9 @@ describe('company channel ambient banter + emotes', () => {
     expect(msg!.text.length).toBeGreaterThan(0);
   });
 
-  it('ambient banter still runs in doodat mode (not suppressed)', () => {
+  it('ambient banter still runs in dodat mode (not suppressed)', () => {
     const pool = new AgentPool();
-    const chat = new OfficeChat(pool, stubRunner(null, 'doodat'));
+    const chat = new OfficeChat(pool, stubRunner(null, 'dodat'));
     chat.stopAmbientBanter();
     const msg = chat.tickAmbientBanter(Date.now() + 60_000);
     expect(msg).not.toBeNull();
@@ -212,6 +232,47 @@ describe('company channel ambient banter + emotes', () => {
     expect(founder!.emote && isFaceEmote(founder!.emote)).toBe(true);
     const cos = ok.messages.find((m) => m.fromId === 'pool-cos' && m.text.includes('via'));
     expect(cos?.text).toMatch(/Matthew via Grok Build/i);
+  });
+
+  it('multi-part founder message handles workspace lock AND quality audit', async () => {
+    const pool = new AgentPool();
+    expect(pool.get('pool-quality')?.name).toBe('Chief Quality Officer');
+    const runner = stubRunner();
+    const chat = new OfficeChat(pool, runner);
+    chat.stopAmbientBanter();
+    // Seed a trait-leak banter line so the audit has something to score.
+    chat.tickAmbientBanter(Date.now() + 60_000, () => 0.2);
+
+    const multipath = String.raw`Lock C:\coding\other-project and give me a status report on channel health, any leaks, emoji issues, or agents not responding.`;
+    const ok = await chat.postFounderMessage(multipath, { matthewPermission: true });
+    expect(ok.ok).toBe(true);
+    expect(ok.workspace?.toLowerCase()).toContain('other-project');
+
+    const founder = ok.messages.find((m) => m.fromId === 'matthew');
+    expect(founder?.relayVia).toBe(GROK_BUILD_RELAY.via);
+    expect(founder?.text).toContain('channel health');
+
+    const wsLock = ok.messages.find((m) => m.fromId === 'pool-cos' && m.tags.includes('workspace') && /Locked/i.test(m.text));
+    expect(wsLock?.text).toMatch(/Locked/i);
+
+    const quality = ok.messages.find((m) => m.fromId === 'pool-quality' && m.kind === 'say');
+    expect(quality).toBeTruthy();
+    expect(quality!.text).toMatch(/Channel health score:\s*\d+\/100/);
+    expect(quality!.text).toMatch(/Leak incidents:/i);
+    expect(quality!.text).toMatch(/Non-face emoji incidents:/i);
+    expect(quality!.text).toMatch(/Mention-reply rate:/i);
+    expect(quality!.text).toMatch(/Malformed messages:/i);
+
+    const structured = ok.messages.find(
+      (m) => m.fromId === 'pool-quality' && m.kind === 'system' && m.text.includes('channel_quality_report'),
+    );
+    expect(structured).toBeTruthy();
+    const payload = JSON.parse(structured!.text) as { healthScore: number; leakIncidents: number };
+    expect(typeof payload.healthScore).toBe('number');
+    expect(payload.healthScore).toBeGreaterThanOrEqual(0);
+
+    const cosAck = ok.messages.find((m) => m.fromId === 'pool-cos' && /Quality/i.test(m.text));
+    expect(cosAck?.text).toMatch(/Matthew via Grok Build|Health/i);
   });
 });
 
@@ -254,7 +315,10 @@ describe('company channel append-only log', () => {
 
 describe('dynamic JOB.md + work mode', () => {
   it('builds a job description for every default crew member', () => {
-    expect(DEFAULT_CREW).toHaveLength(11);
+    expect(DEFAULT_CREW).toHaveLength(14);
+    expect(DEFAULT_CREW.map((c) => c.name)).toEqual(
+      expect.arrayContaining(['Chief Ethics Officer', 'Chief Watch Officer']),
+    );
     for (const a of DEFAULT_CREW) {
       const md = buildJobMarkdown(a);
       expect(md).toContain(`# Job — ${a.name}`);
@@ -264,9 +328,9 @@ describe('dynamic JOB.md + work mode', () => {
     }
   });
 
-  it('infers doodat vs repo mode from plain chat', () => {
-    expect(inferWorkModeIntent('switch to doodat.ai')).toEqual({ action: 'doodat' });
-    expect(inferWorkModeIntent('doodat mode')).toEqual({ action: 'doodat' });
+  it('infers dodat vs repo mode from plain chat', () => {
+    expect(inferWorkModeIntent('switch to dodat.ai')).toEqual({ action: 'dodat' });
+    expect(inferWorkModeIntent('dodat mode')).toEqual({ action: 'dodat' });
     expect(inferWorkModeIntent('back to local repo')).toEqual({ action: 'repo' });
     expect(inferWorkModeIntent('hello')).toEqual({ action: 'none' });
   });

@@ -142,10 +142,12 @@ describe('GET /api/health and /api/state', () => {
     const res = await rawRequest(port, { path: '/api/health' });
     expect(res.status).toBe(200);
     const body = res.json<Record<string, unknown>>();
-    expect(body).toMatchObject({ ok: true, name: 'doodat-agent-office-3d', protocol: 1 });
+    expect(body).toMatchObject({ ok: true, name: 'dodat-agent-office-3d', protocol: 1 });
     expect(typeof body.version).toBe('string');
     expect(typeof body.uptimeMs).toBe('number');
     expect(typeof body.agents).toBe('number');
+    // Absolute checkout path must not leak on health (info disclosure).
+    expect(body.repoRoot).toBeUndefined();
     expect(body.providers).toEqual(expect.arrayContaining(['demo']));
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.headers['content-security-policy']).toContain("default-src 'self'");
@@ -606,6 +608,97 @@ describe('security helpers', () => {
     expect(l.retryAfterSeconds()).toBe(1);
     t = 1000;
     expect(l.take()).toBe(true);
+  });
+});
+
+describe('local-agent mutating auth + status', () => {
+  it('GET status stays Origin-only and exposes founderSlackArmed', async () => {
+    const res = await rawRequest(port, { path: '/api/local-agent/status' });
+    expect(res.status).toBe(200);
+    const body = res.json<{ founderSlackArmed?: boolean }>();
+    expect(typeof body.founderSlackArmed).toBe('boolean');
+  });
+
+  it('does not Set-Cookie on status GET (even with Origin)', async () => {
+    const withOrigin = await rawRequest(port, {
+      path: '/api/local-agent/status',
+      headers: { origin: `http://127.0.0.1:${port}` },
+    });
+    expect(withOrigin.status).toBe(200);
+    expect(withOrigin.headers['set-cookie']).toBeUndefined();
+
+    const bare = await rawRequest(port, { path: '/api/local-agent/status' });
+    expect(bare.status).toBe(200);
+    expect(bare.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('401/403 on mutating local-agent routes without / with wrong token', async () => {
+    const routes = [
+      '/api/local-agent/chat',
+      '/api/local-agent/task',
+      '/api/local-agent/whispers',
+      '/api/local-agent/founder-message',
+      '/api/local-agent/presence',
+    ];
+    for (const pathName of routes) {
+      const none = await rawRequest(port, {
+        method: 'POST',
+        path: pathName,
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(none.status, pathName).toBe(401);
+
+      const wrong = await rawRequest(port, {
+        method: 'POST',
+        path: pathName,
+        headers: { 'content-type': 'application/json', [TOKEN_HEADER]: 'b'.repeat(48) },
+        body: '{}',
+      });
+      expect(wrong.status, pathName).toBe(403);
+    }
+  });
+
+  it('accepts TOKEN_HEADER on POST presence (injects grounding)', async () => {
+    const res = await post('/api/local-agent/presence', {
+      agents: [{ agentId: 'pool-coder', x: 1, z: 2, activity: 'type' }],
+    });
+    expect(res.status).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, accepted: 1 });
+  });
+
+  it('loopback POST /session issues cookie; presence then succeeds with cookie', async () => {
+    const handshake = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/local-agent/session',
+      headers: { origin: `http://127.0.0.1:${port}` },
+    });
+    expect(handshake.status).toBe(200);
+    expect(handshake.json()).toMatchObject({ ok: true });
+    const setCookie = handshake.headers['set-cookie'];
+    const cookieLine = Array.isArray(setCookie) ? setCookie[0] : setCookie;
+    expect(cookieLine).toBeTruthy();
+    const joined = Array.isArray(setCookie) ? setCookie.join(';') : String(setCookie ?? '');
+    expect(joined).toContain('agent_office_token=');
+    expect(joined).toContain('HttpOnly');
+
+    const cookiePair = String(cookieLine).split(';')[0];
+    const res = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/local-agent/presence',
+      headers: { 'content-type': 'application/json', cookie: cookiePair! },
+      body: JSON.stringify({ agents: [{ agentId: 'pool-coder', activity: 'idle' }] }),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it('matthewPermission remains required in addition to token on founder-message', async () => {
+    const res = await post('/api/local-agent/founder-message', {
+      text: 'Ship it',
+      matthewPermission: false,
+    });
+    expect(res.status).toBe(403);
+    expect(res.json()).toMatchObject({ ok: false, error: 'matthew_permission_required' });
   });
 });
 

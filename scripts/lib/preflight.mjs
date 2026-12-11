@@ -52,7 +52,7 @@ export async function probeAgentOffice(baseUrl, timeoutMs = 1000) {
   }
   try {
     const body = res.ok ? await res.json() : null;
-    if (body && typeof body === 'object' && (body.name === 'doodat-agent-office-3d' || body.name === 'agent-office-3d')) return { kind: 'agent-office', body };
+    if (body && typeof body === 'object' && (body.name === 'dodat-agent-office-3d' || body.name === 'agent-office-3d')) return { kind: 'agent-office', body };
   } catch {
     // not JSON -> not us
   }

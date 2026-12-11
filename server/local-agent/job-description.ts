@@ -20,8 +20,8 @@ export interface JobHierarchy {
   reports: string[];
 }
 
-/** One-way org chart (source of truth for JOB.md hierarchy section). */
-export function hierarchyFor(specialty: AgentSpecialty, name: string): JobHierarchy {
+/** One-way org chart (source of truth for JOB.md hierarchy section). Matches `hierarchy/graph.ts`. */
+export function hierarchyFor(specialty: AgentSpecialty, _name: string): JobHierarchy {
   switch (specialty) {
     case 'ceo':
       return { reportsTo: '— (Matthew / user)', reports: ['Chief of Staff'] };
@@ -29,23 +29,33 @@ export function hierarchyFor(specialty: AgentSpecialty, name: string): JobHierar
       return {
         reportsTo: 'Founder & CEO',
         reports: [
-          ...CSUITE_SPECIALTIES.map((s) => DEFAULT_CREW.find((c) => c.specialty === s)?.name || s.toUpperCase()),
-          'Coder',
-          'Watcher',
-          'Reviewer',
+          'Chief Ethics Officer',
+          'Chief Watch Officer',
+          'Chief Quality Officer',
+          ...CSUITE_SPECIALTIES.map((s) => DEFAULT_CREW.find((c) => c.specialty === s)?.name || s),
         ],
       };
+    case 'ethics':
+      return { reportsTo: 'Chief of Staff', reports: [] };
+    case 'sentinel':
+      return { reportsTo: 'Chief of Staff', reports: ['Watcher'] };
+    case 'quality':
+      return { reportsTo: 'Chief of Staff', reports: ['Reviewer'] };
     case 'cfo':
     case 'coo':
-    case 'cto':
     case 'cio':
     case 'cmo':
     case 'chro':
       return { reportsTo: 'Chief of Staff', reports: [] };
+    case 'cto':
+      return { reportsTo: 'Chief of Staff', reports: ['Coder', 'Reviewer'] };
     case 'coder':
+      return { reportsTo: 'Chief Technology Officer', reports: [] };
     case 'watcher':
+      return { reportsTo: 'Chief Watch Officer', reports: [] };
     case 'reviewer':
-      return { reportsTo: 'Chief of Staff', reports: [] };
+      // Dual dotted: Quality owns validation standards; CTO owns delivery line.
+      return { reportsTo: 'Chief Technology Officer', reports: [] };
     default:
       return { reportsTo: 'Chief of Staff', reports: [] };
   }
@@ -63,7 +73,10 @@ export function responsibilitiesFor(specialty: AgentSpecialty): string[] {
     case 'cos':
       return [
         'Sole recipient of Matthew’s company channel messages',
-        'Triage: workspace lock/clear, doodat↔repo mode, work vs banter',
+        'Triage: workspace lock/clear, dodat↔repo mode, work vs banter',
+        'Thin router for Chief Watch Officer alerts — route to an executive or escalate_founder (no deep resolve)',
+        'Route Chief Quality Officer channel audits — fix via CMO/CIO/CHRO/CTO or escalate_founder for systemic LLM wiring',
+        'Mandatory sign-off on Chief Ethics Officer board-conflict recommendations (approve / reject / reconsider)',
         'Delegate to C-suite (fromCos) or hands-on specialists; may self-handle light hats',
         'Quality-gate worker output before it appears in chat (relay as worker on pass)',
         'Guard side-chat rate / chaos',
@@ -77,9 +90,31 @@ export function responsibilitiesFor(specialty: AgentSpecialty): string[] {
     case 'cio':
       return ['Own info/memory hat under CoS', 'Use MEMORY.md / notes as lasting context'];
     case 'cmo':
-      return ['Own communication/chat-quality hat under CoS', 'Keep channel tone clear'];
+      return ['Own communication / tone / announcements hat under CoS', 'Keep channel tone clear'];
     case 'chro':
       return ['Own wellbeing / side-chat guard hat under CoS', 'Watch pace and banter health'];
+    case 'ethics':
+      return [
+        'Receive board-edit conflicts (chat / Grok Build / UI) — form an ad-hoc committee',
+        'Deliberate under CONFLICT-RESOLUTION-CHARTER.md and issue a recommendation',
+        'Route recommendation to Chief of Staff for mandatory approve / reject / reconsider sign-off',
+        'Log referee ruling and CoS final decision in the company channel',
+      ];
+    case 'sentinel':
+      return [
+        'Continuously monitor macro (throughput, completion, escalation frequency, channel health) and micro (stuck tasks, whisper conflicts, banter quality, dodat vitals)',
+        'Own LLM runtime vitals for the office model: response latency, token throughput, error rate, model health',
+        'Compute office health + LLM metrics; never alert the Founder & CEO directly',
+        'Alert Chief of Staff with structured reports (including periodic LLM vitals lines); CoS routes or escalates',
+        'Correlate shift-board workload with live dodat probes when in dodat mode',
+      ];
+    case 'quality':
+      return [
+        'Periodically audit the company channel for LLM wiring problems (trait leaks, prompt echoes, non-face emotes, malformed lines)',
+        'Spot-check new messages as they post; verify spoken-line-only output',
+        'Report structured channel health to Chief of Staff (score, leaks, emote issues, mention-reply rate)',
+        'Never alert Founder directly — CoS routes fixes or escalates systemic wiring',
+      ];
     case 'coder':
       return ['Write and edit files in the locked workspace', 'Prefer tools over plans; finish_task when done'];
     case 'watcher':
@@ -109,12 +144,28 @@ export function toolsForSpecialty(specialty: AgentSpecialty): { depth0: string[]
   if (specialty === 'cos') {
     return {
       depth0: [
-        '- Company channel triage (plain chat → workspace / doodat mode / dispatch)',
+        '- Company channel triage (plain chat → workspace / dodat mode / dispatch)',
         '- Quality gate + relay for worker lines',
+        '- Thin router for Chief Watch Officer alerts (route to executive or escalate_founder — no deep resolve)',
+        '- Mandatory sign-off on Chief Ethics Officer board-conflict recommendations',
         '- `enqueueTask(..., { fromCos: true })` for C-suite delegation',
       ],
       nested: [],
       note: 'CoS capability is primarily chat/orchestration; when CoS runs a loop it would share top-level TOOL_DEFS.',
+    };
+  }
+  if (specialty === 'ethics' || specialty === 'sentinel' || specialty === 'quality') {
+    return {
+      depth0: [
+        specialty === 'ethics'
+          ? '- Board conflict intake + committee + charter recommendation'
+          : specialty === 'quality'
+            ? '- Company-channel transcript audits + structured CoS quality reports'
+            : '- Office health metrics + structured alerts to Chief of Staff only',
+        '- May use `probe_dodat` when work mode is dodat',
+      ],
+      nested: [],
+      note: 'Reports to Chief of Staff; specialty-acquired only via CoS (`fromCos`).',
     };
   }
   // C-suite: same power tier as CoS for loops → full top-level tool surface when delegated.

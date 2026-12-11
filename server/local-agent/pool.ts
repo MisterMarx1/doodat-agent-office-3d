@@ -8,7 +8,11 @@
  * C-suite under Chief of Staff: Chief Financial Officer · Chief Operating Officer ·
  *   Chief Technology Officer · Chief Information Officer · Chief Marketing Officer ·
  *   Chief Human Resources Officer
- * Hands-on specialists: Coder · Watcher · Reviewer
+ * Under Chief of Staff (tier 2; specialty-acquired only via `fromCos`):
+ *   Chief Ethics Officer — board-conflict referee (committee + charter; CoS sign-off)
+ *   Chief Watch Officer — office health + LLM vitals (alerts CoS only); line-manages Watcher
+ *   Chief Quality Officer — channel / LLM wiring audits; standards for Reviewer
+ * Hands-on (tier 3): Coder + Reviewer → CTO · Watcher → Watch Officer
  */
 
 export type AgentSpecialty =
@@ -20,6 +24,9 @@ export type AgentSpecialty =
   | 'cio'
   | 'cmo'
   | 'chro'
+  | 'ethics'
+  | 'sentinel'
+  | 'quality'
   | 'coder'
   | 'reviewer'
   | 'watcher'
@@ -41,8 +48,9 @@ export interface PoolAgent {
 }
 
 /**
- * Default doodat crew.
- * Founder & CEO · Chief of Staff · C-suite (6) · Coder · Watcher · Reviewer
+ * Default dodat crew.
+ * Founder & CEO · Chief of Staff · C-suite (6) · Chief Ethics Officer · Chief Watch Officer ·
+ * Chief Quality Officer · Coder · Watcher · Reviewer
  */
 export const DEFAULT_CREW: ReadonlyArray<Omit<PoolAgent, 'status' | 'currentTaskId' | 'tasksCompleted'>> = [
   {
@@ -61,7 +69,7 @@ export const DEFAULT_CREW: ReadonlyArray<Omit<PoolAgent, 'status' | 'currentTask
     id: 'pool-cfo',
     name: 'Chief Financial Officer',
     specialty: 'cfo',
-    roleLabel: 'Workspace · resources',
+    roleLabel: 'Workspace · resources · shift board',
   },
   {
     id: 'pool-coo',
@@ -73,7 +81,7 @@ export const DEFAULT_CREW: ReadonlyArray<Omit<PoolAgent, 'status' | 'currentTask
     id: 'pool-cto',
     name: 'Chief Technology Officer',
     specialty: 'cto',
-    roleLabel: 'Technical execution',
+    roleLabel: 'Technical execution · Coder/Reviewer line',
   },
   {
     id: 'pool-cio',
@@ -85,7 +93,7 @@ export const DEFAULT_CREW: ReadonlyArray<Omit<PoolAgent, 'status' | 'currentTask
     id: 'pool-cmo',
     name: 'Chief Marketing Officer',
     specialty: 'cmo',
-    roleLabel: 'Communication · chat quality',
+    roleLabel: 'Communication · tone · announcements',
   },
   {
     id: 'pool-chro',
@@ -94,24 +102,54 @@ export const DEFAULT_CREW: ReadonlyArray<Omit<PoolAgent, 'status' | 'currentTask
     roleLabel: 'Wellbeing · side-chat guard',
   },
   {
+    id: 'pool-ethics',
+    name: 'Chief Ethics Officer',
+    specialty: 'ethics',
+    roleLabel: 'Board conflicts · charter rulings',
+  },
+  {
+    id: 'pool-sentinel',
+    name: 'Chief Watch Officer',
+    specialty: 'sentinel',
+    roleLabel: 'Office/LLM health A-owner · Watcher line · CoS alerts only',
+  },
+  {
+    id: 'pool-quality',
+    name: 'Chief Quality Officer',
+    specialty: 'quality',
+    roleLabel: 'Channel wiring A-owner · Reviewer standards · CoS reports',
+  },
+  {
     id: 'pool-coder',
     name: 'Coder',
     specialty: 'coder',
-    roleLabel: 'Writes and edits files',
+    roleLabel: 'Writes/edits files · reports to CTO',
   },
   {
     id: 'pool-watcher',
     name: 'Watcher',
     specialty: 'watcher',
-    roleLabel: 'Monitors workspace and events',
+    roleLabel: 'Workspace/site observation · reports to Watch Officer',
   },
   {
     id: 'pool-reviewer',
     name: 'Reviewer',
     specialty: 'reviewer',
-    roleLabel: 'Checks output and validates',
+    roleLabel: 'Validates output · reports to CTO (Quality standards)',
   },
 ];
+
+/** Board-conflict referee — reports to Chief of Staff; acquired only via `fromCos`. */
+export const ETHICS_OFFICER_ID = 'pool-ethics';
+export const ETHICS_OFFICER_NAME = 'Chief Ethics Officer';
+
+/** Health sentinel — reports to Chief of Staff; alerts CoS only (never Founder). */
+export const WATCH_OFFICER_ID = 'pool-sentinel';
+export const WATCH_OFFICER_NAME = 'Chief Watch Officer';
+
+/** Channel / LLM wiring auditor — reports to Chief of Staff; acquired via `fromCos`. */
+export const QUALITY_OFFICER_ID = 'pool-quality';
+export const QUALITY_OFFICER_NAME = 'Chief Quality Officer';
 
 /** C-suite specialties the Chief of Staff may wear or delegate. */
 export const CSUITE_SPECIALTIES: readonly AgentSpecialty[] = ['cfo', 'coo', 'cto', 'cio', 'cmo', 'chro'];
@@ -128,6 +166,19 @@ export function csuiteName(specialty: AgentSpecialty): string | undefined {
  */
 export function inferSpecialty(task: string): AgentSpecialty {
   const t = task.toLowerCase();
+  // CoS officers before generic audit|check|verify|review → reviewer (else
+  // "channel health … wiring audit" collapses to reviewer).
+  if (/\b(chat quality|channel health|trait leak|prompt leak|wiring|non-?face emote|quality officer)\b/.test(t)) {
+    return 'quality';
+  }
+  if (
+    /\b(throughput|health metric|escalation frequency|office health|sentinel|llm|latency|token|ollama health|model health)\b/.test(
+      t,
+    )
+  ) {
+    return 'sentinel';
+  }
+  if (/\b(ethic|conflict|charter|arbitrat|ruling|board.?edit)\b/.test(t)) return 'ethics';
   if (/\b(review|critique|lint|audit|check|verify|qa|validate)\b/.test(t)) return 'reviewer';
   if (/\b(watch|monitor|observe|status|list files|what.?s in)\b/.test(t)) return 'watcher';
   if (/\b(write|create|implement|fix|code|edit|refactor|build|hello\.txt)\b/.test(t)) return 'coder';
@@ -136,14 +187,31 @@ export function inferSpecialty(task: string): AgentSpecialty {
   if (/\b(ops|operat|dispatch|schedule|queue|runbook|process)\b/.test(t)) return 'coo';
   if (/\b(architect|infra|stack|deploy|technical|engineer|api|system design)\b/.test(t)) return 'cto';
   if (/\b(memory|knowledge|info|document|notes|recall|context)\b/.test(t)) return 'cio';
-  if (/\b(message|comms|announce|copy|tone|chat quality|channel)\b/.test(t)) return 'cmo';
+  if (/\b(message|comms|announce|copy|tone)\b/.test(t)) return 'cmo';
   if (/\b(wellbeing|morale|burnout|pace|side-?chat|banter|hr|people)\b/.test(t)) return 'chro';
   return 'general';
 }
 
-/** Leadership roles are not acquired for specialty work (CoS delegates; CEO directs). */
+/** Leadership / CoS-officer seats are not acquired for specialty file loops. */
 export function isWorkerSpecialty(s: AgentSpecialty): boolean {
-  return s !== 'ceo' && s !== 'cos';
+  return s !== 'ceo' && s !== 'cos' && s !== 'ethics' && s !== 'sentinel' && s !== 'quality';
+}
+
+export function isEthicsOfficer(idOrSpecialty: string): boolean {
+  return idOrSpecialty === ETHICS_OFFICER_ID || idOrSpecialty === 'ethics';
+}
+
+export function isWatchOfficer(idOrSpecialty: string): boolean {
+  return idOrSpecialty === WATCH_OFFICER_ID || idOrSpecialty === 'sentinel';
+}
+
+/** CoS direct-report officers who are not C-suite hats / hands-on workers. */
+export function isCosOfficerSpecialty(s: AgentSpecialty): boolean {
+  return s === 'ethics' || s === 'sentinel' || s === 'quality';
+}
+
+export function isQualityOfficer(idOrSpecialty: string): boolean {
+  return idOrSpecialty === QUALITY_OFFICER_ID || idOrSpecialty === 'quality';
 }
 
 export function isCsuiteSpecialty(s: AgentSpecialty): boolean {
@@ -198,6 +266,11 @@ export class AgentPool {
       if (m.status !== 'idle') return false;
       if (opts.excludeId && m.id === opts.excludeId) return false;
       if (preferred === 'ceo') return m.specialty === 'ceo';
+      // CoS officers (Watch / Quality / Ethics) only via CoS-style dispatch.
+      if (isCosOfficerSpecialty(preferred)) {
+        return opts.fromCos && m.specialty === preferred;
+      }
+      if (isCosOfficerSpecialty(m.specialty)) return false;
       if (!isWorkerSpecialty(m.specialty)) return false;
       // One-way hierarchy: C-suite only via Chief of Staff delegation.
       if (isCsuiteSpecialty(m.specialty) && !opts.fromCos) return false;
@@ -208,6 +281,7 @@ export class AgentPool {
     const rank = (m: PoolAgent): number => {
       if (preferred !== 'general' && m.specialty === preferred) return 0;
       if (opts.fromCos && isCsuiteSpecialty(preferred) && m.specialty === preferred) return 0;
+      if (opts.fromCos && isCosOfficerSpecialty(preferred) && m.specialty === preferred) return 0;
       if (m.specialty === 'general' || m.specialty === 'coder') return 1;
       if (isCsuiteSpecialty(m.specialty)) return 2;
       return 3;
@@ -227,9 +301,18 @@ export class AgentPool {
     if (ok) m.tasksCompleted += 1;
   }
 
-  /** Idle hands-on or (when fromCos) C-suite workers available. */
-  hasIdle(opts?: { fromCos?: boolean }): boolean {
+  /**
+   * Idle hands-on or (when fromCos) C-suite workers available.
+   * Pass `forSpecialty` to also consider a CoS officer seat (Watch / Quality / Ethics).
+   */
+  hasIdle(opts?: { fromCos?: boolean; forSpecialty?: AgentSpecialty }): boolean {
     const fromCos = Boolean(opts?.fromCos);
+    const forSpecialty = opts?.forSpecialty;
+    if (forSpecialty && isCosOfficerSpecialty(forSpecialty)) {
+      return [...this.members.values()].some(
+        (m) => m.status === 'idle' && m.specialty === forSpecialty && fromCos,
+      );
+    }
     return [...this.members.values()].some((m) => {
       if (m.status !== 'idle' || !isWorkerSpecialty(m.specialty)) return false;
       if (isCsuiteSpecialty(m.specialty) && !fromCos) return false;
@@ -249,6 +332,16 @@ export class AgentPool {
   /** Chief of Staff — routes chat and guards banter. */
   cos(): PoolAgent | undefined {
     return this.get('pool-cos');
+  }
+
+  /** Chief Ethics Officer — board-conflict referee (outside CoS task acquire). */
+  ethicsOfficer(): PoolAgent | undefined {
+    return this.get(ETHICS_OFFICER_ID);
+  }
+
+  /** Chief Watch Officer — office health sentinel (alerts CoS only). */
+  watchOfficer(): PoolAgent | undefined {
+    return this.get(WATCH_OFFICER_ID);
   }
 
   /**

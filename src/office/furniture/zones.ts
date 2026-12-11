@@ -186,49 +186,7 @@ function buildKitchen(kit: Kit): void {
 }
 
 /* --------------------------------- Decor ---------------------------------- */
-
-function bookshelf(kit: Kit): void {
-  const b = P.bookshelf;
-  const rng = mulberry32(21);
-  const x0 = b.x - b.w / 2;
-  kit.box('satin', PALETTE.walnutDark, b.w, b.h, 0.02, b.x, b.h / 2, b.z - b.d / 2 + 0.01);
-  for (const sx of [x0 + 0.02, x0 + b.w - 0.02, b.x]) kit.box('satin', PALETTE.walnut, 0.04, b.h, b.d, sx, b.h / 2, b.z);
-  const levels = [0.04, 0.48, 0.92, 1.36, 1.8, b.h - 0.02];
-  for (const y of levels) kit.box('satin', PALETTE.walnut, b.w, 0.04, b.d, b.x, y, b.z);
-  // books
-  for (let li = 0; li < levels.length - 1; li++) {
-    const yBase = levels[li] + 0.02;
-    for (const half of [0, 1]) {
-      let x = (half === 0 ? x0 + 0.05 : b.x + 0.03) + rng() * 0.05;
-      const end = half === 0 ? b.x - 0.03 : x0 + b.w - 0.05;
-      const gapAt = rng() < 0.6 ? x + 0.25 + rng() * 0.4 : Infinity;
-      let gapDone = false;
-      while (x < end - 0.03) {
-        if (!gapDone && x > gapAt) {
-          gapDone = true;
-          // a little ornament in the gap
-          const kind = Math.floor(rng() * 3);
-          if (kind === 0) {
-            kit.cyl('ceramic', PALETTE.cream, 0.05, 0.04, 0.08, x + 0.07, yBase + 0.04, b.z, { seg: 10, detail: true });
-            kit.ico('foliage', PALETTE.foliage[Math.floor(rng() * 6)], 0.07, x + 0.07, yBase + 0.12, b.z, { detail: true });
-          } else if (kind === 1) {
-            kit.sphere('gloss', PALETTE.mustard, 0.06, 0.06, 0.06, x + 0.07, yBase + 0.06, b.z, { seg: 12, detail: true });
-          } else {
-            kit.box('matte', PALETTE.books[Math.floor(rng() * 12)], 0.2, 0.03, 0.16, x + 0.1, yBase + 0.015, b.z, { detail: true });
-            kit.box('matte', PALETTE.books[Math.floor(rng() * 12)], 0.18, 0.03, 0.15, x + 0.1, yBase + 0.045, b.z, { detail: true, ry: 0.1 });
-          }
-          x += 0.2;
-          continue;
-        }
-        const bw = 0.03 + rng() * 0.04;
-        const bh = 0.2 + rng() * 0.14;
-        const tilt = rng() < 0.08 ? 0.18 : 0;
-        kit.box('matte', PALETTE.books[Math.floor(rng() * PALETTE.books.length)], bw, bh, 0.2 + rng() * 0.08, x + bw / 2, yBase + bh / 2, b.z + 0.02, { rz: tilt, cast: false });
-        x += bw + 0.004 + (tilt ? 0.04 : 0);
-      }
-    }
-  }
-}
+/* Bookshelf near founder door / Mission Control removed. */
 
 function serverRack(kit: Kit): void {
   const r = P.serverRack;
@@ -421,7 +379,6 @@ export function buildZones(kit: Kit): void {
   buildLounge(kit);
   buildMeeting(kit);
   buildKitchen(kit);
-  bookshelf(kit);
   serverRack(kit);
   credenza(kit);
   coatRack(kit);

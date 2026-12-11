@@ -125,8 +125,11 @@ export function isAllowedOrigin(
   port: number,
   opts: { allowRemote?: boolean; hostHeader?: string; devMode?: boolean } = {},
 ): boolean {
+  // No Origin = non-browser local client (hooks/scripts) — allowed.
   if (origin === undefined) return true;
   const o = origin.trim().toLowerCase();
+  // OWASP CORS: never trust Origin: null (sandboxed / data: docs can forge it).
+  if (!o || o === 'null') return false;
   if (allowedOrigins(port, { devMode: opts.devMode }).has(o)) return true;
   if (opts.allowRemote && opts.hostHeader && o === `http://${opts.hostHeader.trim().toLowerCase()}`) return true;
   return false;

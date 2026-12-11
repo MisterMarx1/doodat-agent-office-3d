@@ -1,5 +1,5 @@
 {
-  "description": "Matthew's doodat-local UI customizations replayed after upstream merges.",
+  "description": "Matthew's dodat-local UI customizations replayed after upstream merges.",
   "replacements": [
     {
       "files": ["src/i18n/app.ts"],
@@ -303,8 +303,8 @@
     },
     {
       "files": ["src/landing/Install.tsx"],
-      "from": "title={step.id === 'session' ? 'claude code' : 'doodat-agent-office-3d'}",
-      "to": "title={step.id === 'session' ? 'local agent' : 'doodat-agent-office-3d'}"
+      "from": "title={step.id === 'session' ? 'claude code' : 'dodat-agent-office-3d'}",
+      "to": "title={step.id === 'session' ? 'local agent' : 'dodat-agent-office-3d'}"
     },
     {
       "files": ["src/landing/Install.tsx"],

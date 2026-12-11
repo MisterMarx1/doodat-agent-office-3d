@@ -11,7 +11,7 @@ const CLEAR_RE =
   /\b((clear|unset|remove|drop)\s+(the\s+)?workspace|no\s+workspace|without\s+(a\s+)?workspace|stop\s+using\s+(a\s+)?(folder|workspace|path|directory)|fall\s*back\s+to\s+(the\s+)?default)\b/i;
 
 const SET_RE =
-  /\b(work(?:ing)?\s+(?:in|on|from)|point(?:ing)?\s+(?:at|to)|use\s+(?:this\s+)?(?:folder|repo|path|directory)|workspace\s*(?:is|=|:)|set\s+(?:the\s+)?workspace|we(?:'re| are)\s+(?:in|using)|switch(?:ing)?\s+(?:the\s+)?(?:crew\s+)?to|lock\s+(?:us|the\s+crew)\s+(?:to|on))\b/i;
+  /\b(work(?:ing)?\s+(?:in|on|from)|point(?:ing)?\s+(?:at|to)|use\s+(?:this\s+)?(?:folder|repo|path|directory)|workspace\s*(?:is|=|:)|set\s+(?:the\s+)?workspace|we(?:'re| are)\s+(?:in|using)|switch(?:ing)?\s+(?:the\s+)?(?:crew\s+)?to|lock\s+(?:us|the\s+crew)\s+(?:to|on)|lock\s+(?=[A-Za-z]:[\\/]|\/(?:Users|home|coding|var|tmp|opt|mnt|Workspace|projects)))\b/i;
 
 /** Pull a filesystem-looking path from plain text (quoted, Windows, or common Unix roots). */
 export function extractPathCandidate(text: string): string | null {

@@ -1,7 +1,12 @@
 #!/usr/bin/env node
-// npm run dev: local service (esbuild watch + graceful restart) and UI (esbuild+HMR).
+// npm run dev: local service (esbuild watch) + UI (esbuild+HMR).
 //   UI: http://127.0.0.1:5173/#/office  (proxies /api and /ws to the service)
-// Backend restarts are deferred while a local-agent task is running.
+//
+// Hot reload strategy:
+//   - server/local-agent/**  → rebuild local-agent-hot.mjs + POST /api/__dev/reload-agent
+//     (HTTP + WebSocket stay up; 3D office does not drop)
+//   - other server/**        → graceful full process restart (shell / adapters / app.ts)
+// Backend full restarts are deferred while a local-agent task is running.
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,6 +17,31 @@ import { fileURLToPath } from 'node:url';
 import { missingDependencies } from './lib/preflight.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Load gitignored `.env` into process.env (does not override existing keys). */
+function loadDotEnv(filePath) {
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return;
+  }
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (!key || process.env[key] !== undefined) continue;
+    process.env[key] = val;
+  }
+}
+loadDotEnv(path.join(ROOT_DIR, '.env'));
+
 const missing = missingDependencies(ROOT_DIR);
 if (missing.length > 0) {
   console.error(
@@ -22,7 +52,13 @@ if (missing.length > 0) {
 }
 
 const esbuild = await import('esbuild');
-const { ROOT, SERVER_OUTFILE, serverBuildOptions } = await import('./build-server.mjs');
+const {
+  ROOT,
+  SERVER_OUTFILE,
+  AGENT_HOT_OUTFILE,
+  serverBuildOptions,
+  agentHotBuildOptions,
+} = await import('./build-server.mjs');
 const { servicePortForDev } = await import('./lib/app-config.mjs');
 
 const isWin = process.platform === 'win32';
@@ -66,8 +102,10 @@ let server = null;
 let shuttingDown = false;
 let restartQueued = false;
 let restartTimer = null;
-let lastBundleHash = '';
+let lastShellHash = '';
+let lastAgentHash = '';
 let pendingRestart = false;
+let hotReloadTimer = null;
 
 function startServer() {
   server = spawn(process.execPath, ['--enable-source-maps', SERVER_OUTFILE, '--dev', ...serverArgs], {
@@ -84,7 +122,7 @@ function startServer() {
   });
 }
 
-function notifyUiBackendUpdating() {
+function notifyUi(message) {
   const req = http.request(
     {
       hostname: '127.0.0.1',
@@ -99,7 +137,7 @@ function notifyUiBackendUpdating() {
     },
   );
   req.on('error', () => {});
-  req.end(JSON.stringify({ message: 'Backend updating…' }));
+  req.end(JSON.stringify({ message }));
 }
 
 function fetchAgentBusy() {
@@ -152,6 +190,68 @@ async function waitUntilAgentIdle(maxMs = 180_000) {
   }
 }
 
+/** In-process hot swap — does not kill the Node process or drop /ws. */
+function requestAgentHotReload() {
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: servicePort,
+        path: '/api/__dev/reload-agent',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': 0 },
+        timeout: 8000,
+      },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => {
+          body += c;
+        });
+        res.on('end', () => {
+          resolve({ status: res.statusCode ?? 0, body });
+        });
+      },
+    );
+    req.on('error', (err) => resolve({ status: 0, body: String(err.message || err) }));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({ status: 0, body: 'timeout' });
+    });
+    req.end();
+  });
+}
+
+async function hotReloadAgent() {
+  if (!server || server.exitCode !== null) {
+    log('dev', 'no live service for hot-reload — starting fresh…');
+    void restartServer();
+    return;
+  }
+  notifyUi('Local agent updating…');
+  const busy = await fetchAgentBusy();
+  if (busy) {
+    log('dev', 'agent busy — deferring hot-reload until idle…');
+    await waitUntilAgentIdle();
+  }
+  const result = await requestAgentHotReload();
+  if (result.status === 200) {
+    log('dev', `local-agent hot-reloaded in-process (HTTP/WS kept) · ${result.body}`);
+    notifyUi('Local agent updated');
+    return;
+  }
+  if (result.status === 409) {
+    log('dev', 'hot-reload deferred (busy) — will retry on next change');
+    return;
+  }
+  log('dev', `hot-reload failed (${result.status}): ${result.body} — falling back to process restart`);
+  void restartServer();
+}
+
+function scheduleHotReload() {
+  clearTimeout(hotReloadTimer);
+  hotReloadTimer = setTimeout(() => void hotReloadAgent(), 350);
+}
+
 async function restartServer() {
   if (restartQueued) {
     pendingRestart = true;
@@ -160,7 +260,7 @@ async function restartServer() {
   restartQueued = true;
   try {
     await waitUntilAgentIdle();
-    notifyUiBackendUpdating();
+    notifyUi('Backend updating…');
     await new Promise((r) => setTimeout(r, 200));
     const old = server;
     if (old && old.exitCode === null) {
@@ -183,46 +283,81 @@ function scheduleRestart() {
   restartTimer = setTimeout(() => void restartServer(), 450);
 }
 
-function bundleHash() {
+function bundleHash(file) {
   try {
-    const buf = fs.readFileSync(SERVER_OUTFILE);
+    const buf = fs.readFileSync(file);
     return crypto.createHash('sha1').update(buf).digest('hex');
   } catch {
     return '';
   }
 }
 
-let firstBuild = true;
-const restartPlugin = {
-  name: 'restart-service-graceful',
+let firstShellBuild = true;
+let firstAgentBuild = true;
+
+const shellRestartPlugin = {
+  name: 'restart-shell-graceful',
   setup(build) {
     build.onEnd((result) => {
       if (result.errors.length > 0) {
-        log('dev', `service build failed (${result.errors.length} error(s)); keeping the previous process.`);
+        log('dev', `service shell build failed (${result.errors.length} error(s)); keeping previous process.`);
         return;
       }
-      const hash = bundleHash();
-      if (!firstBuild && hash && hash === lastBundleHash) {
-        log('dev', 'service rebuild unchanged — skip restart');
+      const hash = bundleHash(SERVER_OUTFILE);
+      if (!firstShellBuild && hash && hash === lastShellHash) {
+        log('dev', 'service shell rebuild unchanged — skip');
         return;
       }
-      lastBundleHash = hash;
-      if (firstBuild) {
-        log('dev', 'service built; starting...');
-        firstBuild = false;
+      lastShellHash = hash;
+      if (firstShellBuild) {
+        log('dev', 'service shell built; starting…');
+        firstShellBuild = false;
         void restartServer();
         return;
       }
-      log('dev', 'service rebuilt; scheduling graceful restart…');
+      log('dev', 'service shell rebuilt; graceful process restart…');
       scheduleRestart();
     });
   },
 };
 
-const ctx = await esbuild.context(
-  serverBuildOptions({ sourcemap: 'inline', logLevel: 'error', plugins: [restartPlugin] }),
+const agentHotPlugin = {
+  name: 'hot-reload-local-agent',
+  setup(build) {
+    build.onEnd((result) => {
+      if (result.errors.length > 0) {
+        log('dev', `local-agent hot chunk failed (${result.errors.length} error(s)).`);
+        return;
+      }
+      const hash = bundleHash(AGENT_HOT_OUTFILE);
+      if (!firstAgentBuild && hash && hash === lastAgentHash) {
+        log('dev', 'local-agent hot chunk unchanged — skip');
+        return;
+      }
+      lastAgentHash = hash;
+      if (firstAgentBuild) {
+        log('dev', 'local-agent hot chunk ready');
+        firstAgentBuild = false;
+        // First shell start will import it; no need to POST yet.
+        return;
+      }
+      log('dev', 'local-agent changed — in-process hot-reload (office stays up)…');
+      scheduleHotReload();
+    });
+  },
+};
+
+fs.mkdirSync(path.dirname(SERVER_OUTFILE), { recursive: true });
+
+const shellCtx = await esbuild.context(
+  serverBuildOptions({ sourcemap: 'inline', logLevel: 'error', plugins: [shellRestartPlugin] }),
 );
-await ctx.watch();
+const agentCtx = await esbuild.context(
+  agentHotBuildOptions({ logLevel: 'error', plugins: [agentHotPlugin] }),
+);
+
+await agentCtx.watch();
+await shellCtx.watch();
 
 const APP_BIN = path.join(ROOT, 'scripts', 'dev-app.mjs');
 const app = spawn(process.execPath, [APP_BIN], {
@@ -244,7 +379,8 @@ app.on('exit', (code) => {
   }
 });
 
-log('dev', 'UI (HMR): http://127.0.0.1:5173/#/office  ·  service API proxied; backend restarts wait for idle agent');
+log('dev', 'UI (HMR): http://127.0.0.1:5173/#/office  ·  /api+/ws proxied');
+log('dev', 'local-agent edits → in-process hot-reload; shell/core edits → graceful restart');
 log('dev', 'Press Ctrl+C to stop both.');
 
 async function shutdown(code = 0) {
@@ -252,10 +388,16 @@ async function shutdown(code = 0) {
   shuttingDown = true;
   log('dev', 'stopping...');
   clearTimeout(restartTimer);
+  clearTimeout(hotReloadTimer);
   try {
-    await ctx.dispose();
+    await shellCtx.dispose();
   } catch {
-    // ignore
+    /* ignore */
+  }
+  try {
+    await agentCtx.dispose();
+  } catch {
+    /* ignore */
   }
   killTree(server);
   killTree(app);

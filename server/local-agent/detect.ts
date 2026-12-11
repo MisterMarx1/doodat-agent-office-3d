@@ -82,11 +82,14 @@ type RawTag = {
 };
 
 export async function detectOllama(hosts: string[] = OLLAMA_CANDIDATES): Promise<OllamaDetectResult> {
+  const { assertEgressUrl } = await import('../core/egress.ts');
   for (const baseUrl of hosts) {
     try {
+      const gate = assertEgressUrl(`${baseUrl.replace(/\/$/, '')}/api/tags`, 'ollama');
+      if (!gate.ok) continue;
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 4000);
-      const res = await fetch(`${baseUrl}/api/tags`, { signal: ctrl.signal });
+      const res = await fetch(gate.url.toString(), { signal: ctrl.signal });
       clearTimeout(t);
       if (!res.ok) continue;
       const data = (await res.json()) as { models?: RawTag[] };

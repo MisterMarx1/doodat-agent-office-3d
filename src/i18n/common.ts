@@ -11,7 +11,7 @@ export const commonMessages: Messages = {
     'state.disconnected': 'Disconnected',
     'state.unknown': 'Unknown',
     'demo.badge': 'DEMO MODE — SIMULATED DATA',
-    'brand.name': 'Doodat Agent Office 3D',
+    'brand.name': 'Dodat Agent Office 3D',
     'brand.slogan': 'Your AI agents. Your virtual office.',
   },
   'pt-BR': {
@@ -23,7 +23,7 @@ export const commonMessages: Messages = {
     'state.disconnected': 'Desconectado',
     'state.unknown': 'Desconhecido',
     'demo.badge': 'MODO DEMONSTRAÇÃO — DADOS SIMULADOS',
-    'brand.name': 'Doodat Agent Office 3D',
+    'brand.name': 'Dodat Agent Office 3D',
     'brand.slogan': 'Your AI agents. Your virtual office.',
   },
 };

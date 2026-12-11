@@ -125,7 +125,7 @@ export function Preview() {
               <span className="size-2.5 rounded-full bg-ink-600" />
               <span className="size-2.5 rounded-full bg-brand/80" />
             </div>
-            <span className="min-w-0 truncate font-mono text-[11px] text-ink-400">doodat-agent-office-3d — #/office?demo=1</span>
+            <span className="min-w-0 truncate font-mono text-[11px] text-ink-400">dodat-agent-office-3d — #/office?demo=1</span>
             <span className="ml-auto inline-flex items-center gap-1.5 rounded border border-state-waiting/50 bg-state-waiting/10 px-2 py-0.5 font-mono text-[10px] font-medium tracking-wide text-state-waiting uppercase">
               <span className="size-1.5 animate-pulse rounded-full bg-state-waiting" aria-hidden="true" />
               {t('demo.badge')}

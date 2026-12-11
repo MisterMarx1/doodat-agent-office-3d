@@ -4,7 +4,7 @@ import { useT } from '../i18n/index.ts';
 import { useOfficeStore, type DataMode, type Locale } from '../state/store.ts';
 import { isActive, secondsUntil } from './format.ts';
 import { useNow, useOutsideClick, useRestoreFocus } from './hooks.ts';
-import { IconArrowUpRight, IconClose, IconCollapse, IconExpand, IconSettings, IconSidebar } from './icons.tsx';
+import { IconArrowUpRight, IconClose, IconCollapse, IconExpand, IconSettings, IconSidebar, LogoMark } from './icons.tsx';
 import { SettingsPopover } from './SettingsPopover.tsx';
 import { cx, IconButton, Segmented } from './ui.tsx';
 
@@ -193,7 +193,7 @@ function ConnectionIndicator({ mode }: { mode: DataMode }) {
   switch (connection.status) {
     case 'open':
       dot = 'bg-brand';
-      label = status = t('app.conn.connected');
+      label = status = t('app.conn.online');
       pulse = true;
       break;
     case 'reconnecting':
@@ -210,27 +210,42 @@ function ConnectionIndicator({ mode }: { mode: DataMode }) {
       pulse = true;
   }
 
+  const openTitle = connection.serverVersion
+    ? `${t('app.conn.onlineDodat')} · v${connection.serverVersion}`
+    : t('app.conn.onlineDodat');
+
   return (
     <span
       className="inline-flex min-w-0 shrink items-center gap-1.5 rounded border border-ink-700 px-1.5 py-1 font-mono text-[11px] text-ink-200"
-      title={connection.serverVersion ? `${label} · v${connection.serverVersion}` : label}
+      title={connection.status === 'open' ? openTitle : connection.serverVersion ? `${label} · v${connection.serverVersion}` : label}
     >
       <span className="relative inline-flex size-2 shrink-0" aria-hidden="true">
         {pulse && <span className={cx('absolute inset-0 animate-ping rounded-full opacity-50', dot)} />}
         <span className={cx('relative inline-flex size-2 rounded-full', dot)} />
       </span>
-      {connection.status === 'open' && (
-        <span className="text-brand" aria-hidden="true">
-          [{t('app.conn.liveTag')}]
-        </span>
+      {connection.status === 'open' ? (
+        <>
+          <span className="inline-flex items-center gap-1 text-brand" aria-hidden="true">
+            <span>{t('app.conn.online')}</span>
+            <span aria-hidden="true">→</span>
+            <span>{t('app.conn.dodat')}</span>
+            <LogoMark size={14} className="shrink-0" />
+          </span>
+          <span role="status" className="sr-only">
+            {t('app.conn.onlineDodat')}
+          </span>
+        </>
+      ) : (
+        <>
+          {/* The countdown changes every second, so it stays out of the live region. */}
+          <span className="truncate" aria-hidden="true">
+            {label}
+          </span>
+          <span role="status" className="sr-only">
+            {status}
+          </span>
+        </>
       )}
-      {/* The countdown changes every second, so it stays out of the live region. */}
-      <span className={cx('truncate', connection.status === 'open' && 'hidden md:inline')} aria-hidden="true">
-        {label}
-      </span>
-      <span role="status" className="sr-only">
-        {status}
-      </span>
     </span>
   );
 }

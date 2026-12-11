@@ -18,7 +18,7 @@ import {
 } from './lib/app-config.mjs';
 import { appBuildOptions, esbuild, writeIndexHtml } from './lib/app-esbuild.mjs';
 
-const DEV_OUT = path.join(ROOT, 'node_modules', '.cache', 'doodat-app-dev');
+const DEV_OUT = path.join(ROOT, 'node_modules', '.cache', 'dodat-app-dev');
 const ASSETS = path.join(DEV_OUT, 'assets');
 
 const cfg = resolveAppConfig('local', { command: 'serve' });

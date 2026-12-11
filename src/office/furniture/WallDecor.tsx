@@ -1,6 +1,5 @@
 /**
- * Wall-mounted textured decor: chalkboard logo (repo mode) or doodat LED TV,
- * posters, meeting-room TV, and a wall clock.
+ * Wall-mounted textured decor: chalkboard logo, posters, meeting-room TV, and a wall clock.
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
@@ -9,17 +8,19 @@ import { useOfficeStore } from '../../state/store.ts';
 import { LEFT_WALL, PLACES } from '../layout.ts';
 import { PALETTE } from '../materials.ts';
 import { clockFaceTexture, logoTexture, posterTexture, tvTexture } from '../textures.ts';
-import { DoodatLedTv } from './DoodatLedTv.tsx';
 import { POSTERS } from './zones.ts';
 
 export function WallDecor({ glow }: { glow: number }) {
   const workspacePath = useOfficeStore((s) => s.workspacePath);
   const workMode = useOfficeStore((s) => s.workMode);
-  const doodat = workMode === 'doodat';
   const logoMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
   const mats = useMemo(() => {
-    const logo = new THREE.MeshBasicMaterial({ map: logoTexture(workspacePath), toneMapped: false, transparent: true });
+    const logo = new THREE.MeshBasicMaterial({
+      map: logoTexture(workspacePath, workMode),
+      toneMapped: false,
+      transparent: true,
+    });
     logo.color.setScalar(glow > 1 ? 1.55 : 1);
     logoMatRef.current = logo;
     const tv = new THREE.MeshBasicMaterial({ map: tvTexture(), toneMapped: false });
@@ -33,13 +34,12 @@ export function WallDecor({ glow }: { glow: number }) {
   }, [glow]);
 
   useEffect(() => {
-    if (doodat) return;
     const mat = logoMatRef.current ?? mats.logo;
     const prev = mat.map;
-    mat.map = logoTexture(workspacePath);
+    mat.map = logoTexture(workspacePath, workMode);
     mat.needsUpdate = true;
     if (prev && prev !== mat.map) prev.dispose();
-  }, [workspacePath, mats.logo, doodat]);
+  }, [workspacePath, workMode, mats.logo]);
 
   useEffect(
     () => () => {
@@ -77,13 +77,10 @@ export function WallDecor({ glow }: { glow: number }) {
 
   return (
     <group name="wall-decor">
-      {doodat ? (
-        <DoodatLedTv />
-      ) : (
-        <mesh position={[lg.x, lg.y, -9 + 0.052]} material={mats.logo}>
-          <planeGeometry args={[lg.w, lg.w * (392 / 1280)]} />
-        </mesh>
-      )}
+      {/* Chalkboard — Mission Control / Dodat brand / repo (dynamic) */}
+      <mesh position={[lg.x, lg.y, -9 + 0.052]} material={mats.logo}>
+        <planeGeometry args={[lg.w, lg.w * (392 / 1280)]} />
+      </mesh>
       {POSTERS.map((p, i) =>
         p.wall === 'back' ? (
           <mesh key={i} position={[p.u, p.y, -9 + 0.032]} material={mats.posters[i]} receiveShadow>

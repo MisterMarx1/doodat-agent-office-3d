@@ -1,4 +1,4 @@
-# Doodat local patches
+# Dodat local patches
 
 Replay Matthew’s fork customizations after merging `upstream` (vitormenoli/agent-office-3d).
 
@@ -17,10 +17,10 @@ node scripts/sync-upstream.mjs --patches-only
 
 ## What gets reapplied
 
-Defined in `doodat-local.json`:
+Defined in `dodat-local.json`:
 
 - Neutralize user-facing “Claude Code” / “Claude” copy in `src/i18n/*` and landing components
 - `shared/engine.ts` default role → “Local agent”
 - TopBar structural transforms: remove site header link + Live/Demo mode toggle button
 
-Add new search/replace entries to `replacements` when you invent more doodat-only UI text changes.
+Add new search/replace entries to `replacements` when you invent more dodat-only UI text changes.

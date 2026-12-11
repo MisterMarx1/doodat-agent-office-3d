@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { AgentState } from '../../../shared/protocol.ts';
 import { DESKS, EXIT_SPOTS } from '../layout.ts';
 import { NavGrid } from '../nav/grid.ts';
-import { Crowd, type CrowdAgent } from './crowd.ts';
+import {
+  Crowd,
+  partitionSeparationAgents,
+  separationNeighborPairs,
+  type CrowdAgent,
+  type Phase,
+} from './crowd.ts';
 
 const grid = new NavGrid();
 const ANIM = { animate: true, speed: 1 };
@@ -127,5 +133,86 @@ describe('Crowd simulation', () => {
     crowd.sync([]);
     run(crowd, 0.1, { animate: false, speed: 1 });
     expect(crowd.get('a')).toBeUndefined();
+  });
+
+  it('ends a ping-pong rally the moment one player leaves the other paddle', () => {
+    const crowd = new Crowd(grid);
+    crowd.sync([agent('a', 'available', 0), agent('b', 'available', 1)]);
+    run(crowd, 0.05, { animate: false, speed: 1 });
+    const a = crowd.get('a')!;
+    const b = crowd.get('b')!;
+    const p1 = { id: 'poi:pingpong-1', x: 0, z: 5, yaw: 0, seat: null, activity: 'play' as const, res: 'poi:pingpong-1' };
+    const p2 = { id: 'poi:pingpong-2', x: 2, z: 5, yaw: Math.PI, seat: null, activity: 'play' as const, res: 'poi:pingpong-2' };
+    a.phase = 'idle';
+    b.phase = 'idle';
+    a.spot = p1;
+    b.spot = p2;
+    a.activity = 'play';
+    b.activity = 'play';
+    a.x = p1.x;
+    a.z = p1.z;
+    b.x = p2.x;
+    b.z = p2.z;
+    const reservations = (crowd as unknown as { reservations: Map<string, string> }).reservations;
+    reservations.set('poi:pingpong-1', 'a');
+    reservations.set('poi:pingpong-2', 'b');
+    expect(crowd.pingPongRallyLive()).toBe(true);
+
+    // B walks away — release their paddle reservation the way setGoal does.
+    reservations.delete('poi:pingpong-2');
+    b.spot = { id: 'desk:1:side', x: 4, z: 0, yaw: 0, seat: null, activity: 'idle', res: null };
+    b.activity = 'idle';
+    run(crowd, 0.2, { animate: false, speed: 1 });
+
+    expect(crowd.pingPongRallyLive()).toBe(false);
+    expect(a.activity).not.toBe('play');
+    expect(a.spot?.res?.startsWith('poi:pingpong')).toBeFalsy();
+  });
+});
+
+describe('separationNeighborPairs (idle skip)', () => {
+  function views(phases: Phase[]) {
+    return phases.map((phase) => ({ phase }));
+  }
+
+  it('returns no pairs when all eligible agents are idle', () => {
+    const { movers, anchors } = partitionSeparationAgents(views(['idle', 'idle', 'idle', 'settling']));
+    expect(movers).toEqual([]);
+    expect(anchors).toHaveLength(4);
+    expect(separationNeighborPairs(movers, anchors)).toEqual([]);
+  });
+
+  it('only emits pairs that include at least one walker', () => {
+    // indices: 0 idle, 1 walking, 2 gone (excluded), 3 walking, 4 idle
+    const agents = [
+      { phase: 'idle' as const },
+      { phase: 'walking' as const },
+      { phase: 'gone' as const },
+      { phase: 'walking' as const },
+      { phase: 'idle' as const },
+    ];
+    const { movers, anchors } = partitionSeparationAgents(agents);
+    expect(movers).toEqual([1, 3]);
+    expect(anchors).toEqual([0, 4]);
+    const pairs = separationNeighborPairs(movers, anchors);
+    expect(pairs).toContainEqual([1, 3]); // walker–walker
+    expect(pairs).toContainEqual([0, 1]); // idle–walker
+    expect(pairs).toContainEqual([1, 4]);
+    expect(pairs).toContainEqual([0, 3]);
+    expect(pairs).toContainEqual([3, 4]);
+    expect(pairs).toHaveLength(5);
+    // No idle–idle pair [0, 4]
+    expect(pairs.some(([i, j]) => i === 0 && j === 4)).toBe(false);
+  });
+
+  it('stays cheap at n≈14 with few walkers', () => {
+    const agents = Array.from({ length: 14 }, (_, i) => ({
+      phase: (i < 2 ? 'walking' : 'idle') as Phase,
+    }));
+    const { movers, anchors } = partitionSeparationAgents(agents);
+    const pairs = separationNeighborPairs(movers, anchors);
+    // 1 walker–walker + 2×12 walker–anchor = 25 (not C(14,2)=91)
+    expect(movers).toHaveLength(2);
+    expect(pairs).toHaveLength(1 + 2 * 12);
   });
 });

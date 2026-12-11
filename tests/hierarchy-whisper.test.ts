@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appendAgentEvent,
+  queryAgentEvents,
+} from '../server/local-agent/agent-event-store.ts';
+import {
   buildBlockEscalationReport,
   canIssueBlockingWhisper,
   canWhisper,
@@ -10,7 +14,20 @@ import {
   MATTHEW_ID,
   resolveWhisperMode,
 } from '../server/local-agent/hierarchy.ts';
+import { OfficeChat } from '../server/local-agent/office-chat.ts';
+import { AgentPool } from '../server/local-agent/pool.ts';
 import { WhisperInbox } from '../server/local-agent/whisper-inbox.ts';
+import type { WorkMode } from '../server/local-agent/work-mode.ts';
+
+function stubRunner() {
+  return {
+    enqueueTask: async () => ({ id: 't1', agentId: 'pool-coder', agentName: 'Coder' }),
+    setWorkspace: (p: string | null) => p,
+    getWorkspace: () => null as string | null,
+    setWorkMode: (m: WorkMode) => m,
+    getWorkMode: () => 'repo' as WorkMode,
+  };
+}
 
 describe('hierarchy whisper permissions', () => {
   it('allows Matthew to whisper anyone; peers cannot', () => {
@@ -18,6 +35,56 @@ describe('hierarchy whisper permissions', () => {
     expect(canWhisper('pool-coder', 'pool-watcher')).toBe(false);
     expect(canWhisper('pool-cto', 'pool-coder')).toBe(true);
     expect(canWhisper('pool-coder', 'pool-cto')).toBe(true);
+  });
+
+  it('rejects directed self-whispers via canWhisper, but postSelfAside still stores them', () => {
+    expect(canWhisper('pool-coder', 'pool-coder')).toBe(false);
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner());
+    chat.stopAmbientBanter();
+    const directed = chat.postWhisper({
+      fromId: 'pool-coder',
+      toId: 'pool-coder',
+      text: 'talking to myself?',
+    });
+    expect(directed.ok).toBe(false);
+    const self = chat.postSelfAside('pool-coder', 'Keep the rallies clean.');
+    expect(self?.fromId).toBe('pool-coder');
+    expect(self?.toId).toBe('pool-coder');
+    expect(self?.mode).toBe('soft');
+    expect(chat.listWhispers()).toHaveLength(1);
+  });
+
+  it('listWhispers is store-backed: appendAgentEvent alone is enough (no RAM ring)', () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner());
+    chat.stopAmbientBanter();
+    expect(chat.listWhispers()).toEqual([]);
+
+    const ev = appendAgentEvent({
+      id: 'wsp-direct-store',
+      type: 'whisper',
+      agentId: 'pool-cos',
+      fromId: 'pool-cos',
+      toId: 'pool-coder',
+      text: 'Store-only whisper',
+      mode: 'soft',
+      ts: Date.now(),
+    });
+    const listed = chat.listWhispers();
+    expect(listed.some((w) => w.id === ev.id && w.text === 'Store-only whisper')).toBe(true);
+    expect(queryAgentEvents({ type: ['whisper', 'banter'] }).map((e) => e.id)).toContain(ev.id);
+
+    const live: string[] = [];
+    chat.subscribeWhispers((w) => live.push(w.id));
+    const posted = chat.postWhisper({
+      fromId: 'pool-cos',
+      toId: 'pool-coder',
+      text: 'Via postWhisper',
+    });
+    expect(posted.ok).toBe(true);
+    expect(live).toEqual([posted.whisper!.id]);
+    expect(chat.listWhispers().some((w) => w.id === posted.whisper!.id)).toBe(true);
   });
 
   it('allows any superior to issue blocking whispers — not CoS-only', () => {
@@ -43,6 +110,13 @@ describe('blocking escalation (no draft / no restart)', () => {
     expect(immediateSuperiorId(MATTHEW_ID)).toBeNull();
     expect(escalationChainToFounder('pool-coder')).toEqual(['pool-cos', MATTHEW_ID]);
     expect(escalationChainToFounder('pool-cos')).toEqual([MATTHEW_ID]);
+  });
+
+  it('seats Chief Ethics Officer and Chief Watch Officer under Chief of Staff', () => {
+    expect(immediateSuperiorId('pool-ethics')).toBe('pool-cos');
+    expect(immediateSuperiorId('pool-sentinel')).toBe('pool-cos');
+    expect(escalationChainToFounder('pool-ethics')).toEqual(['pool-cos', MATTHEW_ID]);
+    expect(escalationChainToFounder('pool-sentinel')).toEqual(['pool-cos', MATTHEW_ID]);
   });
 
   it('builds an upward report with task, reason, and chain', () => {

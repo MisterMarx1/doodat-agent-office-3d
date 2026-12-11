@@ -2,11 +2,11 @@
 
 <img src="public/favicon.svg" alt="Agent Office 3D logo" width="88" height="88" />
 
-# Doodat Agent Office 3D
+# Dodat Agent Office 3D
 
 **Your AI agents. Your virtual office.**
 
-Matthew’s doodat-branded fork of [Agent Office 3D](https://github.com/vitormenoli/agent-office-3d) by Vitor Menoli —
+Matthew’s dodat-branded fork of [Agent Office 3D](https://github.com/vitormenoli/agent-office-3d) by Vitor Menoli —
 watch AI coding agents work as characters in a 3D office, in real time, with local Ollama/Qwen harness support
 and Claude Code hook events, entirely on your own machine.
 
@@ -72,8 +72,8 @@ Requirements: **Node.js >= 20.19**, **Git**, and **Claude Code >= 2.1** for live
 `npm run check`) needs **Node.js 22.22.2+ or 24.15+**.
 
 ```bash
-git clone https://github.com/vitormenoli/agent-office-3d.git doodat-agent-office-3d
-cd doodat-agent-office-3d
+git clone https://github.com/vitormenoli/agent-office-3d.git dodat-agent-office-3d
+cd dodat-agent-office-3d
 npm install
 npm run setup
 npm start

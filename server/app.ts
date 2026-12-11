@@ -4,17 +4,21 @@
  *   GET  /api/health             liveness + metadata
  *   GET  /api/state              current OfficeSnapshot
  *   POST /api/events/:provider   ingest (token + JSON envelope -> adapter -> engine)
+ *   GET  /api/local-agent/*      Origin-only on loopback (SPA UX); no session cookie
+ *   POST /api/local-agent/session  loopback-only handshake → HttpOnly session cookie
+ *   POST /api/local-agent/*      mutating: same TOKEN_HEADER as ingest (or session cookie)
  *   WS   /ws                     hello snapshot, then live engine changes
  *   *                            static UI from staticDir with SPA fallback
  *
  * Local-first and hardened: loopback bind by default, Host/Origin checks,
  * constant-time token check, bounded bodies, rate limit, no CORS, strict
  * security headers. Request bodies are never logged or echoed.
+ * `matthewPermission` on founder-message is an extra intent flag, not the sole gate.
  */
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OfficeEngine, type EngineOptions } from '../shared/engine.ts';
 import {
   DEFAULT_HOST,
@@ -27,8 +31,16 @@ import {
 import { getAdapter, listProviders } from './adapters/index.ts';
 import type { ProviderAdapter } from './adapters/types.ts';
 import { readBody } from './core/body.ts';
+import {
+  canBootstrapLocalAgentSession,
+  gateLocalAgentMutatingToken,
+  localAgentSessionCookie,
+  readLocalAgentToken,
+} from './core/local-agent-auth.ts';
+import { loadRepoEnv } from './core/load-env.ts';
 import { createLogger, type Logger } from './core/log.ts';
 import { FixedWindowLimiter } from './core/rate-limit.ts';
+import { resolveRepoRoot } from './core/repo-root.ts';
 import {
   applySecurityHeaders,
   headerValue,
@@ -41,11 +53,30 @@ import {
 } from './core/security.ts';
 import { createStaticHandler } from './core/static.ts';
 import { createWsHub, rejectUpgrade } from './core/ws-hub.ts';
+import {
+  agentsWithRecent,
+  badgeCounts,
+  queryAgentEvents,
+  type AgentEventType,
+} from './local-agent/agent-event-store.ts';
 import { LocalAgentRunner } from './local-agent/runner.ts';
 import { SERVER_NAME, SERVER_VERSION } from './version.ts';
 
+loadRepoEnv();
+
+/** Dev hot chunk next to the bundled server (dist-server/local-agent-hot.mjs). */
+function agentHotModuleUrl(): string {
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  return pathToFileURL(path.join(dir, 'local-agent-hot.mjs')).href;
+}
+
 export const MAX_BODY_BYTES = 64 * 1024;
+/** Ingest flood cap (hooks). */
 export const RATE_LIMIT = { limit: 1000, windowMs: 10_000 } as const;
+/** Local-agent status/chat/session — tighter than ingest (SPA polls + chat). */
+export const LOCAL_AGENT_RATE_LIMIT = { limit: 120, windowMs: 10_000 } as const;
+/** Session handshake — stricter (credential issuance). */
+export const SESSION_BOOTSTRAP_RATE_LIMIT = { limit: 20, windowMs: 60_000 } as const;
 /** Upper bound of events accepted from a single request (adapters normally emit 1). */
 const MAX_EVENTS_PER_REQUEST = 100;
 const PROVIDER_SEGMENT = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -93,9 +124,9 @@ export interface RunningServer {
   localAgent: LocalAgentRunner;
 }
 
-/** <repo>/dist relative to this module (works from server/app.ts and from dist-server/server.mjs). */
+/** <repo>/dist (bundle-stable via resolveRepoRoot). */
 export function defaultStaticDir(): string {
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
+  return path.join(resolveRepoRoot(), 'dist');
 }
 
 /**
@@ -173,15 +204,73 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   const token = opts.token;
   const engine = new OfficeEngine(opts.engineOptions);
   const agentWorkspace = resolveInitialWorkspace(opts.agentWorkspace);
-  const localAgent = new LocalAgentRunner(engine, agentWorkspace);
+  // `let` so --dev hot-reload can swap the runner without dropping HTTP/WS.
+  let localAgent = new LocalAgentRunner(engine, agentWorkspace);
+  let agentReloadGeneration = 0;
+  // agent-events.jsonl must be indexed before chat/patrol/whispers append or query.
+  await localAgent.ensureEventStoreLoaded();
   void localAgent.refreshDetect().then((d) => {
-    if (d.ok && d.model) logger.info(`Ollama ready · model ${d.model} @ ${d.baseUrl}`);
+    const up = Boolean(d.ok && d.model);
+    // Primary CoS cannot triage without a chat model — promote a closet replica until it returns.
+    // Standby is behavioral for wrapped triage (`cosStandby.mode: 'protected'` + runProtected).
+    localAgent.reportCosSeat(up, up ? undefined : d.error || 'ollama_unavailable');
+    if (up) logger.info(`Ollama ready · model ${d.model} @ ${d.baseUrl}`);
     else logger.warn(`Ollama not ready: ${d.error ?? 'unknown'}`);
   });
+
+  /** In-process swap of local-agent (dev only). Preserves workspace/mode; WS stays up. */
+  async function reloadLocalAgent(): Promise<{ ok: boolean; error?: string; generation?: number }> {
+    if (!devMode) return { ok: false, error: 'not_dev' };
+    try {
+      const status = await localAgent.status();
+      if (status.busy) return { ok: false, error: 'busy' };
+      const href = `${agentHotModuleUrl()}?t=${Date.now()}`;
+      const mod = (await import(href)) as { LocalAgentRunner: typeof LocalAgentRunner };
+      const prev = localAgent;
+      const next = new mod.LocalAgentRunner(engine, null);
+      const seat = prev.cosSeatSnapshot();
+      next.adoptHotReloadState({
+        workspaceRoot: prev.getWorkspaceRoot(),
+        workMode: prev.getWorkMode(),
+        cosSeatOk: seat.ok,
+        cosFailReason: seat.reason,
+      });
+      await next.ensureEventStoreLoaded();
+      localAgent = next;
+      agentReloadGeneration += 1;
+      void next.refreshDetect().then((d) => {
+        const up = Boolean(d.ok && d.model);
+        next.reportCosSeat(up, up ? undefined : d.error || 'ollama_unavailable');
+      });
+      logger.info(`local-agent hot-reloaded (generation ${agentReloadGeneration})`);
+      return { ok: true, generation: agentReloadGeneration };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn(`local-agent hot-reload failed: ${msg}`);
+      return { ok: false, error: msg };
+    }
+  }
+
   const staticHandler = createStaticHandler(opts.staticDir === undefined ? defaultStaticDir() : opts.staticDir);
   const rate = opts.rateLimit ?? RATE_LIMIT;
   const limiter = new FixedWindowLimiter(rate.limit, rate.windowMs);
+  const localAgentLimiter = new FixedWindowLimiter(
+    LOCAL_AGENT_RATE_LIMIT.limit,
+    LOCAL_AGENT_RATE_LIMIT.windowMs,
+  );
+  const sessionLimiter = new FixedWindowLimiter(
+    SESSION_BOOTSTRAP_RATE_LIMIT.limit,
+    SESSION_BOOTSTRAP_RATE_LIMIT.windowMs,
+  );
   const startedAt = Date.now();
+
+  function takeLocalAgentRate(res: ServerResponse): boolean {
+    if (localAgentLimiter.take()) return true;
+    sendError(res, 429, 'rate_limited', {
+      'Retry-After': String(localAgentLimiter.retryAfterSeconds()),
+    });
+    return false;
+  }
 
   const extraAdapters = new Map<string, ProviderAdapter>();
   for (const a of opts.adapters ?? []) extraAdapters.set(a.id, a);
@@ -197,6 +286,14 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   };
 
   let boundPort = requestedPort;
+
+  /** Mutating `/api/local-agent/*`: TOKEN_HEADER (or SPA session cookie). */
+  function requireLocalAgentMutatingAuth(req: IncomingMessage, res: ServerResponse): boolean {
+    const gate = gateLocalAgentMutatingToken(readLocalAgentToken(req), token);
+    if (gate.ok) return true;
+    sendError(res, gate.status, gate.error);
+    return false;
+  }
 
   /* ------------------------------- API routes ------------------------------ */
 
@@ -282,7 +379,21 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
         uptimeMs: Date.now() - startedAt,
         agents: engine.size,
         providers: providers(),
+        // Do not expose absolute repoRoot on the public health surface (path leak).
+        ...(devMode ? { agentHotGeneration: agentReloadGeneration } : {}),
       });
+      return;
+    }
+    // Dev-only: swap local-agent without restarting the process (3D WS survives).
+    if (pathname === '/api/__dev/reload-agent') {
+      if (!devMode) return sendError(res, 404, 'not_found');
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'POST' });
+      const result = await reloadLocalAgent();
+      if (!result.ok) {
+        sendJson(res, result.error === 'busy' ? 409 : 500, result);
+        return;
+      }
+      sendJson(res, 200, result);
       return;
     }
     if (pathname === '/api/state') {
@@ -292,20 +403,30 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     }
     if (pathname === '/api/local-agent/status') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD' });
+      if (!takeLocalAgentRate(res)) return;
+      // Origin-only GET for loopback SPA — never mints a write session cookie.
       sendJson(res, 200, await localAgent.status());
       return;
     }
-    if (pathname === '/api/local-agent/chat') {
-      if (req.method === 'GET' || req.method === 'HEAD') {
-        sendJson(res, 200, {
-          channel: 'office',
-          workspace: localAgent.getWorkspace(),
-          workMode: localAgent.getWorkMode(),
-          messages: localAgent.chat.list(100),
+    // Explicit loopback handshake: HttpOnly cookie for SPA POSTs (not status GET).
+    if (pathname === '/api/local-agent/session') {
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'POST' });
+      if (!sessionLimiter.take()) {
+        return sendError(res, 429, 'rate_limited', {
+          'Retry-After': String(sessionLimiter.retryAfterSeconds()),
         });
+      }
+      if (!canBootstrapLocalAgentSession(req)) {
+        sendError(res, 403, 'forbidden');
         return;
       }
-      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD, POST' });
+      sendJson(res, 200, { ok: true }, { 'Set-Cookie': localAgentSessionCookie(token) });
+      return;
+    }
+    // Client crowd → server banter grounding (+ optional self-asides).
+    if (pathname === '/api/local-agent/presence') {
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'POST' });
+      if (!requireLocalAgentMutatingAuth(req, res)) return;
       if (!isJsonContentType(headerValue(req.headers['content-type']))) {
         return sendError(res, 415, 'unsupported_media_type');
       }
@@ -315,16 +436,102 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
         else res.destroy();
         return;
       }
-      let parsed: { text?: string; model?: string; forceTask?: boolean };
+      let parsed: { agents?: unknown; asides?: unknown };
       try {
-        parsed = JSON.parse(body.body.toString('utf8')) as { text?: string; model?: string; forceTask?: boolean };
+        parsed = JSON.parse(body.body.toString('utf8')) as { agents?: unknown; asides?: unknown };
       } catch {
         return sendError(res, 400, 'invalid_json');
       }
-      const text = typeof parsed.text === 'string' ? parsed.text : '';
-      const model = typeof parsed.model === 'string' ? parsed.model : undefined;
+      const agents = Array.isArray(parsed.agents) ? parsed.agents : [];
+      const samples = agents
+        .map((a) => {
+          if (!a || typeof a !== 'object') return null;
+          const o = a as Record<string, unknown>;
+          const agentId = typeof o.agentId === 'string' ? o.agentId : typeof o.id === 'string' ? o.id : '';
+          if (!agentId) return null;
+          return {
+            agentId,
+            x: typeof o.x === 'number' ? o.x : undefined,
+            z: typeof o.z === 'number' ? o.z : undefined,
+            stationId: typeof o.stationId === 'string' ? o.stationId : null,
+            activity: typeof o.activity === 'string' ? o.activity : null,
+            place: typeof o.place === 'string' ? o.place : null,
+          };
+        })
+        .filter((s): s is NonNullable<typeof s> => s !== null);
+      localAgent.upsertPresence(samples);
+      const posted: unknown[] = [];
+      if (Array.isArray(parsed.asides)) {
+        for (const raw of parsed.asides.slice(0, 6)) {
+          if (!raw || typeof raw !== 'object') continue;
+          const o = raw as Record<string, unknown>;
+          const id = typeof o.agentId === 'string' ? o.agentId : '';
+          const text = typeof o.text === 'string' ? o.text : '';
+          if (!id || !text) continue;
+          const msg = localAgent.chat.postSelfAside(id, text);
+          if (msg) posted.push(msg);
+        }
+      }
+      sendJson(res, 200, { ok: true, accepted: samples.length, asides: posted.length });
+      return;
+    }
+    if (pathname === '/api/local-agent/chat') {
+      if (!takeLocalAgentRate(res)) return;
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        let channel = 'office';
+        try {
+          const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+          const q = u.searchParams.get('channel');
+          if (q === 'office' || q === 'founder' || q === 'uplift' || q === 'cos-rec') channel = q;
+        } catch {
+          /* default */
+        }
+        const { CHAT_CHANNELS } = await import('./local-agent/office-chat.ts');
+        sendJson(res, 200, {
+          channel,
+          channels: CHAT_CHANNELS,
+          workspace: localAgent.getWorkspace(),
+          workMode: localAgent.getWorkMode(),
+          messages: localAgent.chat.list(100, channel as 'office' | 'founder' | 'uplift' | 'cos-rec'),
+          all: localAgent.chat.listAll(200),
+        });
+        return;
+      }
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD, POST' });
+      if (!requireLocalAgentMutatingAuth(req, res)) return;
+      if (!isJsonContentType(headerValue(req.headers['content-type']))) {
+        return sendError(res, 415, 'unsupported_media_type');
+      }
+      const body = await readBody(req, MAX_BODY_BYTES);
+      if (!body.ok) {
+        if (body.reason === 'too_large') sendError(res, 413, 'payload_too_large', { Connection: 'close' });
+        else res.destroy();
+        return;
+      }
+      let parsed: { text?: string; model?: string; forceTask?: boolean; channel?: string };
+      try {
+        parsed = JSON.parse(body.body.toString('utf8')) as {
+          text?: string;
+          model?: string;
+          forceTask?: boolean;
+          channel?: string;
+        };
+      } catch {
+        return sendError(res, 400, 'invalid_json');
+      }
+      const { clampAgentText } = await import('./core/input-limits.ts');
+      const text = clampAgentText(parsed.text);
+      if (!text) return sendError(res, 400, 'invalid_payload');
+      const model = typeof parsed.model === 'string' ? parsed.model.slice(0, 200) : undefined;
       const forceTask = Boolean(parsed.forceTask);
-      const result = await localAgent.chat.postUser(text, { model, forceTask });
+      const channel =
+        parsed.channel === 'office' ||
+        parsed.channel === 'founder' ||
+        parsed.channel === 'uplift' ||
+        parsed.channel === 'cos-rec'
+          ? parsed.channel
+          : 'office';
+      const result = await localAgent.chat.postUser(text, { model, forceTask, channel });
       sendJson(res, result.ok ? 200 : 429, result);
       return;
     }
@@ -349,12 +556,147 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       });
       return;
     }
-    if (pathname === '/api/local-agent/whispers') {
+    // Stored boot preference: true default = Mission Control; `dodat` = Dodat brand on boot.
+    if (pathname === '/api/local-agent/boot-preference') {
       if (req.method === 'GET' || req.method === 'HEAD') {
-        sendJson(res, 200, { whispers: localAgent.chat.listWhispers(100) });
+        sendJson(res, 200, { preference: localAgent.getBootPreference() });
         return;
       }
       if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD, POST' });
+      if (!requireLocalAgentMutatingAuth(req, res)) return;
+      if (!isJsonContentType(headerValue(req.headers['content-type']))) {
+        return sendError(res, 415, 'unsupported_media_type');
+      }
+      const body = await readBody(req, MAX_BODY_BYTES);
+      if (!body.ok) {
+        if (body.reason === 'too_large') sendError(res, 413, 'payload_too_large', { Connection: 'close' });
+        else res.destroy();
+        return;
+      }
+      let parsed: { preference?: string };
+      try {
+        parsed = JSON.parse(body.body.toString('utf8')) as typeof parsed;
+      } catch {
+        return sendError(res, 400, 'invalid_json');
+      }
+      const pref = parsed.preference === 'dodat' ? 'dodat' : parsed.preference === 'default' ? 'default' : null;
+      if (!pref) return sendError(res, 400, 'invalid_request');
+      const preference = await localAgent.setBootPreference(pref);
+      sendJson(res, 200, {
+        ok: true,
+        preference,
+        workMode: localAgent.getWorkMode(),
+      });
+      return;
+    }
+    // WoW-style named office realms (resume continuity or spawn fresh history).
+    if (pathname === '/api/local-agent/realms') {
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        sendJson(res, 200, await localAgent.listRealms());
+        return;
+      }
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD, POST' });
+      if (!requireLocalAgentMutatingAuth(req, res)) return;
+      if (!isJsonContentType(headerValue(req.headers['content-type']))) {
+        return sendError(res, 415, 'unsupported_media_type');
+      }
+      const body = await readBody(req, MAX_BODY_BYTES);
+      if (!body.ok) {
+        if (body.reason === 'too_large') sendError(res, 413, 'payload_too_large', { Connection: 'close' });
+        else res.destroy();
+        return;
+      }
+      let parsed: { action?: string; id?: string; name?: string };
+      try {
+        parsed = JSON.parse(body.body.toString('utf8')) as typeof parsed;
+      } catch {
+        return sendError(res, 400, 'invalid_json');
+      }
+      const action = typeof parsed.action === 'string' ? parsed.action.trim() : '';
+      const { clampAgentText } = await import('./core/input-limits.ts');
+      const name = clampAgentText(parsed.name, 80) ?? undefined;
+      try {
+        if (action === 'fresh') {
+          const realm = await localAgent.activateRealm({ fresh: true, name });
+          sendJson(res, 200, { ok: true, realm, ...(await localAgent.listRealms()) });
+          return;
+        }
+        if (action === 'switch') {
+          const id = typeof parsed.id === 'string' ? parsed.id.trim() : '';
+          if (!id) return sendError(res, 400, 'invalid_request');
+          const realm = await localAgent.activateRealm({ id });
+          sendJson(res, 200, { ok: true, realm, ...(await localAgent.listRealms()) });
+          return;
+        }
+        if (action === 'rename') {
+          const realm = await localAgent.renameRealm(name);
+          sendJson(res, 200, { ok: true, realm, ...(await localAgent.listRealms()) });
+          return;
+        }
+        return sendError(res, 400, 'invalid_request');
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+    }
+    // Queryable whisper + probe history (durable agent-event-store).
+    if (pathname === '/api/local-agent/events/badges') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD' });
+      }
+      const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const sinceRaw = Number(u.searchParams.get('since'));
+      const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : Date.now() - 15 * 60_000;
+      const typeParam = u.searchParams.get('type');
+      const types = typeParam
+        ? (typeParam.split(',').map((t) => t.trim()).filter(Boolean) as AgentEventType[])
+        : undefined;
+      const counts = badgeCounts({ since, types });
+      sendJson(res, 200, {
+        since,
+        counts,
+        agents: agentsWithRecent({ since, types }),
+      });
+      return;
+    }
+    if (pathname === '/api/local-agent/events') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD' });
+      }
+      const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const agentId = u.searchParams.get('agentId')?.trim() || undefined;
+      const typeParam = u.searchParams.get('type');
+      const type = typeParam
+        ? (typeParam.includes(',')
+            ? (typeParam.split(',').map((t) => t.trim()).filter(Boolean) as AgentEventType[])
+            : (typeParam.trim() as AgentEventType))
+        : undefined;
+      const sinceRaw = Number(u.searchParams.get('since'));
+      const untilRaw = Number(u.searchParams.get('until'));
+      const limitRaw = Number(u.searchParams.get('limit'));
+      const offsetRaw = Number(u.searchParams.get('offset'));
+      const events = queryAgentEvents({
+        agentId,
+        type,
+        since: Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : undefined,
+        until: Number.isFinite(untilRaw) && untilRaw > 0 ? untilRaw : undefined,
+        limit: Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 100,
+        offset: Number.isFinite(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0,
+      });
+      sendJson(res, 200, { events });
+      return;
+    }
+    if (pathname === '/api/local-agent/whispers') {
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+        const limitRaw = Number(u.searchParams.get('limit'));
+        const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 500) : 100;
+        const agentId = u.searchParams.get('agentId')?.trim() || undefined;
+        sendJson(res, 200, { whispers: localAgent.chat.listWhispers(limit, agentId) });
+        return;
+      }
+      if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'GET, HEAD, POST' });
+      if (!requireLocalAgentMutatingAuth(req, res)) return;
       if (!isJsonContentType(headerValue(req.headers['content-type']))) {
         return sendError(res, 415, 'unsupported_media_type');
       }
@@ -390,6 +732,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     }
     if (pathname === '/api/local-agent/founder-message') {
       if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'POST' });
+      if (!requireLocalAgentMutatingAuth(req, res)) return;
       if (!isJsonContentType(headerValue(req.headers['content-type']))) {
         return sendError(res, 415, 'unsupported_media_type');
       }
@@ -432,6 +775,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     }
     if (pathname === '/api/local-agent/task') {
       if (req.method !== 'POST') return sendError(res, 405, 'method_not_allowed', { Allow: 'POST' });
+      if (!requireLocalAgentMutatingAuth(req, res)) return;
       if (!isJsonContentType(headerValue(req.headers['content-type']))) {
         return sendError(res, 415, 'unsupported_media_type');
       }
@@ -572,6 +916,9 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   const ticker = setInterval(() => {
     try {
       engine.tick();
+      localAgent.tickCosStandby();
+      localAgent.tickDodatPatrol();
+      localAgent.tickFounderHealthEscalation();
     } catch {
       logger.warn('engine tick failed (ignored)');
     }

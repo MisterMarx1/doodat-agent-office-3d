@@ -1,5 +1,5 @@
 /**
- * Per-agent whisper inbox.
+ * Per-agent whisper inbox (pending delivery only).
  *
  * Soft: mid-task additional context — drained into the agent loop between rounds;
  * recipient factors it in and resumes (no abandon, no wait-for-done).
@@ -8,6 +8,12 @@
  * restarted from scratch. An escalation report goes to the blocker's superior
  * (chain prepared to Founder & CEO); that level decides reassign / coach /
  * absorb / pass_up.
+ *
+ * Durability note: durable whisper *history* lives in agent-event-store
+ * (`appendAgentEvent` / `listWhispers`). This inbox is intentionally RAM-only for
+ * *pending* soft queues and open blocking escalations. Dev hot-reload keeps the
+ * runner when possible; a full process restart drops undrained pending state
+ * (history on disk is unaffected).
  */
 import {
   agentDisplayName,
@@ -69,6 +75,13 @@ export class WhisperInbox {
     const q = this.soft.get(agentId) ?? [];
     this.soft.set(agentId, []);
     return q;
+  }
+
+  /** Drop all pending soft/blocking state (realm switch / fresh office). */
+  clearAllPending(): void {
+    this.soft.clear();
+    this.blocking.clear();
+    this.escalations.clear();
   }
 
   peekBlocking(agentId: string): PendingWhisper | undefined {

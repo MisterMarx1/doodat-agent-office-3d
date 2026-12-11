@@ -1,10 +1,10 @@
-# Doodat Agent Office 3D — Design System
+# Dodat Agent Office 3D — Design System
 
 Use this file when generating or editing UI in this repo. Prefer these tokens over inventing a new palette.
 
 ## Brand
 
-- Product: **Doodat Agent Office 3D** (doodat fork of Agent Office 3D)
+- Product: **Dodat Agent Office 3D** (dodat fork of Agent Office 3D)
 - Voice: local-first, terminal-flavoured, calm — not neon-glow SaaS
 - Accent: single pastel green `#77DD77` (`brand`)
 - Surfaces: near-black graphite (`ink-950` → `ink-700`)
@@ -38,7 +38,7 @@ Use this file when generating or editing UI in this repo. Prefer these tokens ov
 ## Layout & components
 
 - Dark shell; no purple gradients, no glow stacks, no pill-stat strips in the hero
-- Office app: top bar + sidebar + full-bleed 3D canvas; TaskIntake is a compact bottom-left panel (not a card grid)
+- Office app: top bar + sidebar + full-bleed 3D canvas; company channel bottom-left + agent roster top-left (not a card grid)
 - Buttons: bordered, mono uppercase micro-labels for tools; brand fill only for primary actions
 - Focus: `2px solid brand` outline offset 2px
 - Motion: restrained; respect `prefers-reduced-motion`
@@ -88,33 +88,54 @@ Per project rule `prefer-existing-oss`: evaluated CrewAI / AutoGen / LangGraph /
 **Org chart (one-way):**
 
 - **Founder & CEO** (`pool-ceo`) — Matthew’s avatar; never acquired for specialty work.
-- **Chief of Staff** (`pool-cos`) — only recipient of Matthew’s chat; triages workspace / work / banter; may self-handle or delegate.
-- **C-suite under Chief of Staff** (same capability tier; **never** receive Matthew directly — `fromCos` required). Titles spelled out in UI/docs (no shorthand):
-  - **Chief Financial Officer** — workspace / resources
+- **Chief of Staff** (`pool-cos`) — only recipient of Matthew’s chat; thin router above staff. Triages workspace / work / banter; mandatory sign-off on ethics board rulings; routes Watch Officer alerts (or escalates to Founder) without deep-resolving.
+- **Direct reports under Chief of Staff** (tier 2; titles spelled out — no shorthand):
+  - **Chief Ethics Officer** (`pool-ethics`) — board-edit conflict referee; forms ad-hoc committees under `CONFLICT-RESOLUTION-CHARTER.md`; recommendation only until CoS sign-off.
+  - **Chief Watch Officer** (`pool-sentinel`) — macro/micro health metrics **and LLM runtime vitals** (latency, token throughput, error rate, model health from Ollama loop samples); alerts **Chief of Staff only** (never Founder); correlates shift-board workload + dodat probes; posts periodic LLM vitals lines on the company channel.
+  - **Chief Quality Officer** (`pool-quality`) — channel health / leak / emoji / wiring audits (`channel-quality.ts`).
+  - **Chief Financial Officer** — workspace / resources / shift board
   - **Chief Operating Officer** — operations / dispatch
-  - **Chief Technology Officer** — technical execution
+  - **Chief Technology Officer** — technical execution; **line-manages Coder + Reviewer**
   - **Chief Information Officer** — info / memory / security
   - **Chief Marketing Officer** — communication / message quality
   - **Chief Human Resources Officer** — wellbeing / crew guard
-- **Hands-on specialists:** Coder · Watcher · Reviewer (still routed by Chief of Staff for file/ops work).
+  - C-suite hats **and** CoS officers (ethics / sentinel / quality) require `fromCos: true` for specialty acquire — Matthew never reaches them directly; CoS delegates.
+- **Hands-on specialists (tier 3 — not direct CoS reports):** Coder · Reviewer → CTO; Watcher → Chief Watch Officer. Role charters / single-A outcomes: `hierarchy/org-charter.ts`.
 
-**Workspace:** default is **none**. `AGENT_OFFICE_WORKSPACE` / `startServer({ agentWorkspace })` seed a fallback lock. CoS infers set/clear from **plain chat** (no slash syntax). Locked path applies to all agents until changed. **Matt's Mission Control** chalkboard (`textures.ts` / `WallDecor`): fixed green+white header **Matt's Mission Control** (never the folder name); muted gray line below shows the locked repo **basename** (e.g. `other-project`) or `no workspace` when unset. Doodat mode still swaps the whole board for the LED TV.
+**Hierarchy modules:** layered package under `server/local-agent/hierarchy/` (`graph` · `org-charter` · `policy` · `handlers/{whispers,escalation,conflict,standby}` · `facade`) with thin barrel `hierarchy.ts`. Legacy helpers (`hierarchy-structure.ts`, `whisper-rules.ts`, `escalation.ts`, `conflict-routing.ts`) remain for call sites that still import them.
 
-**Doodat mode:** CoS infers `doodat.ai` / “doodat mode” from plain chat → live-site work. Mission Control chalkboard hides; animated LED TV shows https://doodat.ai. Workspace path does not apply until back to local-repo mode.
+**Hot-standby Chief of Staff (split status):**
+- **Visual seat + behavioral failover (wired for triage):** numbered ball-cap replicas in the rec-room closet (`cos-standby.ts` + `CosCloset.tsx` / `CosRecRoom.tsx`); runner health samples (`reportCosSeat` / Ollama detect) drive client phase + teleport weights **and** elect the active replica. Status field `cosStandby.mode: 'protected'` (`isCosStandbyProtectedWired`) means `StandbyHandler.runProtected` wraps Matthew → CoS triage (`office-chat` `chiefOfStaffHandle`): work queues during failing/promoting/recovering and runs on the elected standby once active; primary restore demotes the replica.
+- **`runProtected` (wired path):** CoS chat triage only for now — not every CoS-adjacent path. Dispatcher / board-sync remain separate stubs.
+- **Behavioral failover / queue priority (stub / unwired):** `CosPendingDispatcher` (`cos-dispatcher.ts`, `isCosDispatcherWired = false`) — ethics vs watch priority queue — is **not** imported from runner / OfficeChat. Quarantined under `server/local-agent/stubs/` (see README there). Do not treat as live runtime behavior.
+- **Board sync (stub / unwired):** `BoardSync` (`board-sync.ts`, `isBoardSyncWired = false`) is a local adapter sketch only — not hooked to the live shift board / channel. Same stubs quarantine; do not claim implemented.
+
+**Workspace:** default is **none**. `AGENT_OFFICE_WORKSPACE` / `startServer({ agentWorkspace })` seed a fallback lock. CoS infers set/clear from **plain chat** (no slash syntax). Locked path applies to all agents until changed. Wall chalkboard (`resolveBoardLabels` / `WallDecor`): **3 states** — (1) true default / bootPreference `default` → **Matt's Mission Control** / `no workspace`; (2) stored bootPreference `dodat` → **online → dodat** / `dodat.ai`; (3) locked repo → **Matt's Mission Control** / repo basename. Boot preference lives in `~/.agent-office-3d/boot-preference.json` (Settings → Boot board). Top-bar chip still uses **online → dodat** when live.
+
+**Dodat mode:** CoS infers `dodat.ai` / “dodat mode” from plain chat → live-site work. Agents get `probe_dodat` in the tool registry (`browse-dodat.ts` / `tools.ts`) to load live status/vitals/console hints; results feed Chief Watch Officer metrics. Workspace path does not apply until back to local-repo mode.
 
 **Job descriptions:** `agents/<id>/JOB.md` generated at workspace start from pool + tools + hierarchy (`job-description.ts`) — not hand-written; regenerated when sources change.
 
 **Company channel** (`server/local-agent/office-chat.ts` + `src/app/OfficeChat.tsx`):
 
 - Single shipped channel id `office`; every message has `tags` (`task` | `banter` | …) so we can split later without a rewrite.
-- Matthew → CoS only. Workers never post raw; CoS **quality-gates** task drafts, requests fixes on fail, and on pass relays **as the worker** in the channel. Freeform / ambient banter is **not** quality-gated and is **not** blocked by empty workspace or doodat mode.
-- Ambient banter (`ambient-banter.ts`): room-aware (place, gaze, activity, who’s present), role-voiced (Coder sounds like a coder; Chief Marketing Officer like a marketer; Chief Information Officer like info-sec), dark-empath (warm/kind, firm if provoked). C-suite titles are always fully spelled out. Never meta about the channel UI. Face-only `emote` woven into the line (chat + speech bubbles).
-- **Scene-change group reactions:** `setWorkMode` / `setWorkspace` → `OfficeChat.noteSceneChange` → riffing crew lines for doodat mode, new repo lock, Mission Control clear, and local-repo mode (tags `banter`+`mode`).
-- **Founder dispatch:** `POST /api/local-agent/founder-message` lets Grok Build post as Matthew only with `matthewPermission: true`. Author stays Matthew; `relayVia` / `relayLabel` mark “via Grok Build” in chat, speech bubbles, CoS triage, and logs.
-- **Append-only log:** every channel push → `company-channel.jsonl` in the locked workspace root, or `<repo>/logs/` when none. Never truncated. History button in the chat panel loads it via `GET /api/local-agent/chat/history`.
+- Matthew → CoS only. Workers never post raw; CoS **quality-gates** task drafts, requests fixes on fail, and on pass relays **as the worker** in the channel. Freeform / ambient banter is **not** quality-gated and is **not** blocked by empty workspace or dodat mode.
+- Ambient banter (`ambient-banter.ts`): **grounded** — place/activity come only from live `BanterGrounding` (scene station or conservative desk default), never a random lounge/arcade invent. `banterClaimsFalseLocation` rejects lines that name a catalog spot the agent isn’t at. Role-voiced + dark-empath; traits stay in `ROLE_TRAITS` (never spoken).
+- **Identity vs mood:** `AGENT_ICONS` (`agent-icons.ts`) — unique geometric/symbolic glyphs per role on channel rows and the roster. Face emojis (`SPEAK_EMOTES`) are **mood-only** on the message `emote` field (chat + 3D bubble).
+- **Scene-change group reactions:** `setWorkMode` / `setWorkspace` → `OfficeChat.noteSceneChange` → riffing crew lines for dodat mode, new repo lock, Mission Control clear, and local-repo mode (tags `banter`+`mode`).
+- **Founder dispatch:** `POST /api/local-agent/founder-message` requires the same `x-agent-office-token` as ingest **and** `matthewPermission: true` (intent flag, not the sole gate). Author stays Matthew; `relayVia` / `relayLabel` mark “via Grok Build” in chat, speech bubbles, CoS triage, and logs. Other mutating local-agent POSTs (chat, task, whisper, presence) are token-gated the same way (header or session cookie). GETs stay Origin-only and never mint a write cookie; the SPA bootstraps once via loopback-only `POST /api/local-agent/session`.
+- **Repo paths:** `resolveRepoRoot()` (`server/core/repo-root.ts`) finds the checkout from source or `dist-server/*` (or `AGENT_OFFICE_REPO_ROOT`) so `.env`, `logs/`, and `.dodat-scratch` stay under the repo — not the parent of the repo.
+- **Office realms (WoW-style):** named continuity under `~/.agent-office-3d/realms/<id>/logs/` (`office-realm.ts`). Close safely and resume the same realm tomorrow, or **Spawn fresh office** for empty history. Settings → Office realm. Auto-migrates legacy `<repo>/logs` once. APIs: `GET/POST /api/local-agent/realms`.
+- **Append-only log:** every channel push → `company-channel.jsonl` in the locked workspace root, else the **active realm** logs dir, else `<repo>/logs/`. Never truncated. History button in the chat panel loads it via `GET /api/local-agent/chat/history`.
+- **Queryable agent events:** whispers, banter/self-asides, and every dodat patrol/tool probe append to `agent-events.jsonl` (same path rules as the channel log) plus in-memory Maps by `agentId` / `type` (`agent-event-store.ts`). Chose JSONL over `node:sqlite` to mirror the channel log and avoid a new native dep. Query via `GET /api/local-agent/events` and badge counts via `GET /api/local-agent/events/badges`.
+- **Whisper single source of truth:** `postWhisper` / `postSelfAside` only `appendAgentEvent` → `agent-events.jsonl`; live SSE/WS listeners fire from that append path (no history ring). `listWhispers` / quality-audit samples / `GET /api/local-agent/whispers` all read `queryAgentEvents` (types `whisper|banter`). **Exception:** `WhisperInbox` pending soft/blocking delivery stays process-RAM (OK across hot-reload only while the runner instance is carried — not durable history).
 - **WoW-style mentions + whispers:** agent names in channel text are colored links that open a whisper. A public **mention** also notifies the named agent to *consider* a channel reply (`mention-reply.ts` via `OfficeChat.push` / ambient banter) — they evaluate content + role and only post if warranted (tag `mention-reply`; no auto-post, no reply loops). Whispers stay private (`POST /api/local-agent/whispers`). Soft (default) = mid-task context drained into `runAgentLoop` between rounds (`drainSoft` / `formatSoftContext`). Blocking = any **superior** may pause a subordinate; work is **not** drafted and **not** restarted — escalation walks the full hierarchy to Founder & CEO (`hierarchy.ts` / `WhisperInbox.resolveEscalation`).
 - Idle desk agents mostly stay near desks (labels readable) with short tethered lounge roams; overflow agents free-wander.
-- UI absorbs former TaskIntake: model pick, crew chips, progress, run-after-typing, Ollama badge; panel can collapse to a bar (persisted in `localStorage`).
+- **3D speech bubbles** (`SpeechBubble.tsx`): portal-mounted above the speaking character (scene anchor + label portal). Face inside the bubble; keyed by `agent.key`, synced via `pushSpeech`. Visibility is **`settings.showSpeechBubbles`** (default on) — independent of name labels.
+- **Name labels** (`AgentLabel.tsx`): hover/select fade by default; **`settings.showLabels`** = always-on. Independent of speech bubbles.
+- **Company channel UI** (`OfficeChat.tsx`): model pick, progress, run-after-typing, Ollama badge; collapses to a bar (persisted). Crew chips moved out. Multi-part founder messages (`founder-intents.ts`) apply every request (workspace **and** quality audit, etc.). **LookAtMyQuant / lamq** remains a separate runtime probe (`runtimes/lookatmyquant.ts`) — **unavailable / not selectable** in the task model picker (UI copy notes this).
+- **Chief Quality Officer** (`pool-quality`, `channel-quality.ts`): audits transcript; posts structured channel health into the company channel; CoS routes or escalates.
+- **Agent roster** (`AgentRoster.tsx`): top-left collapsible panel; Labels + Bubbles toggles (independent); click focuses the character.
 
 **OSS patterns (not vendored):** chief-of-staff-mcp triage, sage-team dispatcher, WoW chat addon UX (Glassy/iChat).
 

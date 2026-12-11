@@ -16,7 +16,7 @@
  *   (removed)    -> walk out through the door and fade away
  */
 import type { AgentState } from '../../../shared/protocol.ts';
-import { DESKS, DOOR, EXIT_SPOTS, POIS, PING_PONG_POIS, yawDir, type Poi, type PoiActivity, type Vec2 } from '../layout.ts';
+import { DESKS, DOOR, EXIT_SPOTS, POIS, POI_BY_ID, PING_PONG_POIS, yawDir, type Poi, type PoiActivity, type Vec2 } from '../layout.ts';
 import { findPath } from '../nav/astar.ts';
 import type { NavGrid } from '../nav/grid.ts';
 import { angleDelta, approach, clamp, hashString, mulberry32, pickWeighted, randRange } from '../util/random.ts';
@@ -64,6 +64,47 @@ const ACCEL = 3.2;
 const TURN_RATE = 9;
 const SIT_TIME = 0.45;
 const SEPARATION = 0.6;
+
+/** Minimal fields needed to decide which agent pairs need a separation check. */
+export type SeparationAgentView = { phase: Phase; leaving?: boolean };
+
+/**
+ * Partition agents into walking movers and other eligible (idle/settling/…) anchors.
+ * Gone / entering / exiting / leaving are excluded entirely.
+ */
+export function partitionSeparationAgents(
+  agents: readonly SeparationAgentView[],
+): { movers: number[]; anchors: number[] } {
+  const movers: number[] = [];
+  const anchors: number[] = [];
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i]!;
+    if (a.leaving || a.phase === 'exiting' || a.phase === 'entering' || a.phase === 'gone') continue;
+    if (a.phase === 'walking') movers.push(i);
+    else anchors.push(i);
+  }
+  return { movers, anchors };
+}
+
+/**
+ * Neighbor index pairs that need separation (at least one walking).
+ * Empty when everyone eligible is idle — callers can skip the O(n²) push work.
+ * Behavior matches checking every eligible pair then skipping both-idle.
+ */
+export function separationNeighborPairs(movers: number[], anchors: number[]): Array<[number, number]> {
+  if (movers.length === 0) return [];
+  const pairs: Array<[number, number]> = [];
+  for (let mi = 0; mi < movers.length; mi++) {
+    const i = movers[mi]!;
+    for (let mj = mi + 1; mj < movers.length; mj++) {
+      pairs.push([i, movers[mj]!]);
+    }
+    for (const j of anchors) {
+      pairs.push(i < j ? [i, j] : [j, i]);
+    }
+  }
+  return pairs;
+}
 const CELEBRATE_SECONDS = 3.2;
 /** Max seconds a removed agent may take to walk out before it simply fades away. */
 const LEAVE_TIMEOUT = 20;
@@ -204,6 +245,84 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
 
   reservedBy(res: string): string | undefined {
     return this.reservations.get(res);
+  }
+
+  /** Other ping-pong paddle id for a `poi:pingpong-*` reservation, or null. */
+  private otherPingPongRes(res: string | null | undefined): string | null {
+    if (!res?.startsWith('poi:pingpong')) return null;
+    const id = res.slice(4);
+    const other = id === PING_PONG_POIS[0] ? PING_PONG_POIS[1] : id === PING_PONG_POIS[1] ? PING_PONG_POIS[0] : null;
+    return other ? `poi:${other}` : null;
+  }
+
+  /** True when both paddles have settled agents actively playing. */
+  pingPongRallyLive(): boolean {
+    const a = this.reservedBy(`poi:${PING_PONG_POIS[0]}`);
+    const b = this.reservedBy(`poi:${PING_PONG_POIS[1]}`);
+    if (!a || !b) return false;
+    const sa = this.get(a);
+    const sb = this.get(b);
+    return (
+      !!sa &&
+      !!sb &&
+      !sa.leaving &&
+      !sb.leaving &&
+      sa.settled &&
+      sb.settled &&
+      sa.activity === 'play' &&
+      sb.activity === 'play' &&
+      sa.spot?.res === `poi:${PING_PONG_POIS[0]}` &&
+      sb.spot?.res === `poi:${PING_PONG_POIS[1]}`
+    );
+  }
+
+  /** Partner still claimed the other paddle (may still be walking in). */
+  pingPongPartnerReserved(s: AgentSim<T>): boolean {
+    const other = this.otherPingPongRes(s.spot?.res ?? s.pending?.res);
+    if (!other) return false;
+    const key = this.reservedBy(other);
+    return Boolean(key && key !== s.key && this.get(key) && !this.get(key)!.leaving);
+  }
+
+  /**
+   * When a rally partner leaves: stop swinging immediately and send the leftover
+   * agent back to desk idle / wander so they don't hit into an empty table.
+   */
+  private enforcePingPongDuo(s: AgentSim<T>): void {
+    const atPaddle =
+      s.spot?.res?.startsWith('poi:pingpong') || s.pending?.res?.startsWith('poi:pingpong');
+    if (!atPaddle) return;
+    if (s.phase !== 'idle' && s.phase !== 'settling') return;
+
+    const partnerHere = this.pingPongPartnerReserved(s);
+    const rally = this.pingPongRallyLive();
+
+    if (rally) {
+      if (s.activity !== 'play') this.setActivity(s, 'play');
+      return;
+    }
+
+    // Partner gone or not settled — cancel paddle rally pose right away.
+    if (s.activity === 'play') this.setActivity(s, 'idle');
+
+    // Fully abandoned: leave the table once (don't wait out remaining dwell).
+    if (
+      !partnerHere &&
+      s.phase === 'idle' &&
+      s.state === 'available' &&
+      !s.leaving &&
+      !s.pending &&
+      s.spot?.res?.startsWith('poi:pingpong')
+    ) {
+      const next = s.deskIndex >= 0 ? this.deskIdleSpot(s) : this.wanderSpot(s);
+      // Avoid instantly re-picking an empty paddle.
+      if (next.res?.startsWith('poi:pingpong')) {
+        const h = this.home(s);
+        this.setGoal(s, { ...h.side, activity: 'idle' });
+      } else {
+        this.setGoal(s, next);
+      }
+    }
   }
 
   /**
@@ -472,9 +591,16 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
       const other = id === PING_PONG_POIS[0] ? PING_PONG_POIS[1] : PING_PONG_POIS[0];
       return this.isReserved(`poi:${other}`);
     };
+    const bothPaddlesFree =
+      !this.isReserved(`poi:${PING_PONG_POIS[0]}`) && !this.isReserved(`poi:${PING_PONG_POIS[1]}`);
     const poi = pickWeighted(s.rng, candidates, (p) => {
       if (p.activity === 'idle') return 0.6;
-      if (p.activity === 'play') return partnerWaiting(p.id) ? 6 : 0.8;
+      // Duo-only: join a waiting partner, or open a match from side 1 when both free.
+      if (p.activity === 'play') {
+        if (partnerWaiting(p.id)) return 8;
+        if (bothPaddlesFree && p.id === PING_PONG_POIS[0]) return 2.4;
+        return 0;
+      }
       if (p.activity === 'relax') return 2.2;
       return 1.6;
     });
@@ -483,6 +609,28 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
       return { ...h.side, activity: 'idle' };
     }
     return this.poiSpot(poi);
+  }
+
+  /** Pull a nearby available agent to the other paddle so matches are never solo. */
+  private recruitPingPongPartner(starter: AgentSim<T>, starterPoiId: string): void {
+    const otherId = starterPoiId === PING_PONG_POIS[0] ? PING_PONG_POIS[1] : PING_PONG_POIS[0];
+    if (this.isReserved(`poi:${otherId}`)) return;
+    const otherPoi = POI_BY_ID[otherId];
+    if (!otherPoi) return;
+    let best: AgentSim<T> | null = null;
+    let bestD = Infinity;
+    for (const o of this.list()) {
+      if (o.key === starter.key) continue;
+      if (o.state !== 'available' || o.leaving) continue;
+      if (o.phase === 'gone' || o.phase === 'exiting' || o.phase === 'entering') continue;
+      if (o.pending?.res?.startsWith('poi:pingpong') || o.spot?.res?.startsWith('poi:pingpong')) continue;
+      const d = Math.hypot(o.x - otherPoi.approach.x, o.z - otherPoi.approach.z);
+      if (d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    if (best) this.setGoal(best, this.poiSpot(otherPoi));
   }
 
   /* ------------------------------ reservations ----------------------------- */
@@ -527,6 +675,11 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
     if (s.spot && s.spot.res !== spot.res) this.release(s.spot.res, s.key);
     this.reserve(spot.res, s.key);
     if (s.spot?.res?.startsWith('poi:')) s.lastPoi = s.spot.res.slice(4);
+
+    // Opening or joining ping-pong always pulls a second paddle.
+    if (spot.activity === 'play' && spot.res?.startsWith('poi:')) {
+      this.recruitPingPongPartner(s, spot.res.slice(4));
+    }
 
     if (!this.animate) {
       this.placeAt(s, spot);
@@ -610,6 +763,8 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
     }
     const target = s.pending ?? s.spot;
     if (s.phase !== 'idle' && target) this.placeAt(s, target);
+    // Still tear down solo ping-pong (no swing into an empty table).
+    if (s.phase === 'idle') this.enforcePingPongDuo(s);
     if (s.state === 'done' && s.activity === 'celebrate') {
       s.celebrateLeft -= dt;
       if (s.celebrateLeft <= 0) this.setGoal(s, this.desiredSpot(s));
@@ -736,6 +891,8 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
             s.z += dz * k;
           }
         }
+        // Duo ping-pong: tear down the moment a partner drops.
+        this.enforcePingPongDuo(s);
         // Desk holders: re-roll desk idle or take a short tethered roam; prefer home after a POI.
         if (s.state === 'available' && s.deskIndex >= 0) {
           s.dwellLeft -= dt;
@@ -835,29 +992,46 @@ export class Crowd<T extends CrowdAgent = CrowdAgent> {
   /** Keep walking characters from overlapping each other (seated ones are anchors). */
   private separate(dt: number): void {
     const arr = this.arr;
-    for (let i = 0; i < arr.length; i++) {
-      const a = arr[i];
-      if (a.leaving || a.phase === 'exiting' || a.phase === 'entering' || a.phase === 'gone') continue;
-      for (let j = i + 1; j < arr.length; j++) {
-        const b = arr[j];
-        if (b.leaving || b.phase === 'exiting' || b.phase === 'entering' || b.phase === 'gone') continue;
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const d2 = dx * dx + dz * dz;
-        if (d2 >= SEPARATION * SEPARATION || d2 < 1e-8) continue;
-        const d = Math.sqrt(d2);
-        const overlap = (SEPARATION - d) / SEPARATION;
-        const aMov = a.phase === 'walking';
-        const bMov = b.phase === 'walking';
-        if (!aMov && !bMov) continue;
-        const push = overlap * 1.6 * dt;
-        const nx = dx / d;
-        const nz = dz / d;
-        // Sidestep to the right of one's heading as well, so head-on walkers pass each other.
-        if (aMov) this.nudge(a, -nx * push + Math.cos(a.yaw) * push * 0.6, -nz * push - Math.sin(a.yaw) * push * 0.6, bMov ? 0.5 : 1);
-        if (bMov) this.nudge(b, nx * push + Math.cos(b.yaw) * push * 0.6, nz * push - Math.sin(b.yaw) * push * 0.6, aMov ? 0.5 : 1);
+    // Skip the O(n²) distance work when nobody is walking (typical desk-idle frame).
+    const { movers, anchors } = partitionSeparationAgents(arr);
+    if (movers.length === 0) return;
+
+    for (let mi = 0; mi < movers.length; mi++) {
+      const i = movers[mi]!;
+      const a = arr[i]!;
+      // Mover–mover pairs (each unordered pair once).
+      for (let mj = mi + 1; mj < movers.length; mj++) {
+        this.separatePair(a, arr[movers[mj]!]!, dt, true, true);
+      }
+      // Mover–anchor (idle/settling/… stay put; walkers push away).
+      for (const j of anchors) {
+        const b = arr[j]!;
+        // Preserve a/b order so dx matches the historical i < j loop.
+        if (i < j) this.separatePair(a, b, dt, true, false);
+        else this.separatePair(b, a, dt, false, true);
       }
     }
+  }
+
+  private separatePair(
+    a: AgentSim<T>,
+    b: AgentSim<T>,
+    dt: number,
+    aMov: boolean,
+    bMov: boolean,
+  ): void {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= SEPARATION * SEPARATION || d2 < 1e-8) return;
+    const d = Math.sqrt(d2);
+    const overlap = (SEPARATION - d) / SEPARATION;
+    const push = overlap * 1.6 * dt;
+    const nx = dx / d;
+    const nz = dz / d;
+    // Sidestep to the right of one's heading as well, so head-on walkers pass each other.
+    if (aMov) this.nudge(a, -nx * push + Math.cos(a.yaw) * push * 0.6, -nz * push - Math.sin(a.yaw) * push * 0.6, bMov ? 0.5 : 1);
+    if (bMov) this.nudge(b, nx * push + Math.cos(b.yaw) * push * 0.6, nz * push - Math.sin(b.yaw) * push * 0.6, aMov ? 0.5 : 1);
   }
 
   private nudge(s: AgentSim<T>, dx: number, dz: number, k: number): void {

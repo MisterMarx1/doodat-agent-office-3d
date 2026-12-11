@@ -1,36 +1,45 @@
-import { useOfficeStore } from '../state/store.ts';
 import { CameraRig } from './camera/CameraRig.tsx';
 import { Characters } from './characters/Characters.tsx';
 import { PostFX } from './effects/PostFX.tsx';
 import { Door, PingPongBall, ServerLeds, Steam } from './furniture/Animated.tsx';
+import { CosRecRoom } from './furniture/CosRecRoom.tsx';
 import { Floor } from './furniture/Floor.tsx';
+import { FounderRoom } from './furniture/FounderRoom.tsx';
 import { Screens } from './furniture/Screens.tsx';
 import { StaticFurniture } from './furniture/StaticFurniture.tsx';
+import { UpliftRoom } from './furniture/UpliftRoom.tsx';
 import { WallDecor } from './furniture/WallDecor.tsx';
 import { Windows } from './furniture/Windows.tsx';
 import { Lights } from './Lights.tsx';
 import { BACKGROUND } from './materials.ts';
+import { GhostPlayer, useGhostFloorClick } from './player/GhostPlayer.tsx';
+import { GhostWaypoints } from './player/GhostWaypoints.tsx';
 import { useScene } from './runtime.ts';
 
 /** The whole office diorama. Must be rendered inside <Canvas> with a SceneContext provider. */
 export function Scene() {
   const { config, variant } = useScene();
-  const deselect = () => useOfficeStore.getState().select(null);
+  const onFloorClick = useGhostFloorClick();
   return (
     <>
       <color attach="background" args={[BACKGROUND]} />
       <Lights config={config} />
       <CameraRig />
       <StaticFurniture detail={config.detail} glow={config.glow} />
-      <Floor onEmptyClick={deselect} />
+      <Floor onEmptyClick={onFloorClick} />
       <Windows glow={config.glow} />
       <WallDecor glow={config.glow} />
       <Screens glow={config.glow} />
       <ServerLeds glow={config.glow} />
       <Steam />
       <Door />
+      <CosRecRoom />
+      <FounderRoom />
+      <UpliftRoom />
       <PingPongBall />
       <Characters />
+      <GhostPlayer />
+      <GhostWaypoints />
       {config.postFx && <PostFX vignette={variant === 'app'} />}
     </>
   );

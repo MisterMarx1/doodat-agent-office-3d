@@ -39,6 +39,11 @@ interface Props {
   sim: AgentSim<AgentSnapshot>;
   selected: boolean;
   hovered: boolean;
+  /**
+   * When true, labels stay visible; otherwise fade in on hover/select (or loud states).
+   * Independent of speech-bubble visibility (`settings.showSpeechBubbles`).
+   */
+  alwaysShow?: boolean;
   /** Anchor height above the floor (character root space). */
   y: number;
 }
@@ -94,7 +99,7 @@ function LabelContent({ agent, name, stateText, showState, showTool, selected, h
  * Renders into the shared label portal (not drei <Html>) so every agent — including the
  * first-mounted Coder — gets a real DOM node. Layout stacking still runs via LabelLayout.
  */
-export function AgentLabel({ agent, sim, selected, hovered, y }: Props) {
+export function AgentLabel({ agent, sim, selected, hovered, alwaysShow = false, y }: Props) {
   const t = useT();
   const layout = useLabelLayout();
   const labelPortal = useLabelPortal();
@@ -109,7 +114,8 @@ export function AgentLabel({ agent, sim, selected, hovered, y }: Props) {
   const [shellGen, setShellGen] = useState(0);
 
   const expanded = selected || hovered;
-  const showState = expanded || LOUD_STATES.has(agent.state);
+  const labelVisible = alwaysShow || expanded || LOUD_STATES.has(agent.state);
+  const showState = expanded || LOUD_STATES.has(agent.state) || alwaysShow;
   const showTool = expanded && agent.state === 'working' && !!agent.currentTool;
   const rawTitle = agent.name || agent.role || agent.shortId || agent.key;
   const name = rawTitle.length > 22 ? `${rawTitle.slice(0, 21)}…` : rawTitle;
@@ -164,13 +170,22 @@ export function AgentLabel({ agent, sim, selected, hovered, y }: Props) {
   }, [shellGen, agent, name, stateText, showState, showTool, selected, hovered]);
 
   useEffect(() => {
-    if (shell.current) shell.current.style.zIndex = expanded ? '35' : '25';
+    if (shell.current) {
+      shell.current.style.zIndex = expanded ? '35' : '25';
+      shell.current.style.transition = 'opacity 180ms ease';
+    }
   }, [expanded]);
 
   useFrame(() => {
     const a = anchor.current;
     const el = shell.current;
     if (!a || !el) return;
+    // Mounted only when needed; still skip projection when momentarily hidden.
+    if (!labelVisible) {
+      el.style.opacity = '0';
+      el.style.pointerEvents = 'none';
+      return;
+    }
 
     a.updateWorldMatrix(true, false);
     _v.setFromMatrixPosition(a.matrixWorld).project(camera);
@@ -179,6 +194,9 @@ export function AgentLabel({ agent, sim, selected, hovered, y }: Props) {
     const behind = _v.z >= 1;
     el.style.transform = `translate3d(${sx}px,${sy}px,0)`;
     el.style.display = behind ? 'none' : 'block';
+    const baseOp = sim.fade * (sim.state === 'disconnected' || sim.leaving ? 1.3 : 1);
+    el.style.opacity = behind || !labelVisible ? '0' : String(Math.min(1, baseOp));
+    el.style.pointerEvents = labelVisible && !behind ? 'auto' : 'none';
 
     const node = inner.current;
     if (!node || !layout) return;
@@ -189,7 +207,7 @@ export function AgentLabel({ agent, sim, selected, hovered, y }: Props) {
         el: node,
         w: node.offsetWidth,
         h: node.offsetHeight,
-        opacity: () => sim.fade * (sim.state === 'disconnected' || sim.leaving ? 1.3 : 1),
+        opacity: () => (labelVisible ? sim.fade * (sim.state === 'disconnected' || sim.leaving ? 1.3 : 1) : 0),
       });
       dirty.current = false;
     } else if (dirty.current) {

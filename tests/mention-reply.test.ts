@@ -104,4 +104,57 @@ describe('OfficeChat mention fan-out', () => {
     );
     expect(replies).toEqual([]);
   });
+
+  it('does not turn a self-aside into a directed reply', () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner());
+    chat.stopAmbientBanter();
+    const replies = chat.considerMentionReplies(
+      {
+        id: 'aside-1',
+        ts: Date.now(),
+        kind: 'aside',
+        channel: 'office',
+        tags: ['aside', 'banter'],
+        from: 'Coder',
+        fromId: 'pool-coder',
+        text: 'Hey Watcher, one more point. Focus.',
+        face: '⌁',
+        color: '#6EE7D8',
+      },
+      () => 0,
+    );
+    expect(replies).toEqual([]);
+    expect(chat.listWhispers()).toEqual([]);
+  });
+});
+
+describe('postSelfAside', () => {
+  it('stores a soft self-whisper for the Wisp tab, not a company-channel aside', () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner());
+    chat.stopAmbientBanter();
+    const before = chat.listAll(50).length;
+    const msg = chat.postSelfAside('pool-coder', 'One more point. Focus.');
+    expect(msg).not.toBeNull();
+    expect(msg?.fromId).toBe('pool-coder');
+    expect(msg?.toId).toBe('pool-coder');
+    expect(msg?.mode).toBe('soft');
+    expect(msg?.tags).toEqual(expect.arrayContaining(['self', 'banter']));
+    expect(msg?.text).toBe('One more point. Focus.');
+    expect(chat.listWhispers().some((w) => w.id === msg!.id)).toBe(true);
+    expect(chat.listAll(50).length).toBe(before);
+    expect(chat.listAll(50).every((m) => m.kind !== 'aside')).toBe(true);
+  });
+
+  it('accepts patrol tags for probe self-whispers', () => {
+    const pool = new AgentPool();
+    const chat = new OfficeChat(pool, stubRunner());
+    chat.stopAmbientBanter();
+    const msg = chat.postSelfAside('pool-sentinel', '[site health] 200 · ok', {
+      tags: ['self', 'patrol'],
+    });
+    expect(msg?.tags).toEqual(expect.arrayContaining(['self', 'patrol']));
+    expect(chat.list(100, 'office').some((m) => m.text.includes('[site health]'))).toBe(false);
+  });
 });

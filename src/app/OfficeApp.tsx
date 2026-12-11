@@ -15,13 +15,24 @@ import { useFullscreen, useMediaQuery, useStaleLive } from './hooks.ts';
 import { IconArrowUpRight } from './icons.tsx';
 import { OfflineOverlay } from './OfflineOverlay.tsx';
 import { Sidebar } from './Sidebar.tsx';
+import { AgentRoster } from './AgentRoster.tsx';
+import { MiniMap } from './MiniMap.tsx';
 import { OfficeChat } from './OfficeChat.tsx';
+import { GhostSightingBridge } from './GhostSightingBridge.tsx';
+import { PresenceBridge } from './PresenceBridge.tsx';
+import { WhisperBridge } from './WhisperBridge.tsx';
+import { ensureLocalAgentSession } from './localAgentStatus.ts';
 import { TopBar, type OpenMenu } from './TopBar.tsx';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts.ts';
 import { cx } from './ui.tsx';
 
 export default function OfficeApp({ mode }: { mode: DataMode }) {
   useDataSource(mode);
+  // Loopback session cookie before mutating local-agent POSTs (presence/chat/task).
+  useEffect(() => {
+    if (mode !== 'live' || IS_PAGES_BUILD) return;
+    void ensureLocalAgentSession();
+  }, [mode]);
   const t = useT();
   const locale = useOfficeStore((s) => s.settings.locale);
   const sidebarSetting = useOfficeStore((s) => s.settings.sidebarOpen);
@@ -67,6 +78,14 @@ export default function OfficeApp({ mode }: { mode: DataMode }) {
     document.documentElement.lang = locale;
   }, [locale]);
 
+  // Drop expired 3D speech bubbles so speechByKey does not grow forever.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      useOfficeStore.getState().pruneSpeech();
+    }, 2_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   useEffect(() => {
     const prev = document.title;
     document.title = `${t('brand.name')} — ${mode === 'demo' ? t('app.mode.demo') : t('app.mode.live')}`;
@@ -95,36 +114,46 @@ export default function OfficeApp({ mode }: { mode: DataMode }) {
         <main className="relative min-w-0 flex-1 overflow-hidden" aria-label={t('app.office.label')}>
           <OfficeCanvas variant="app" className="absolute inset-0 h-full w-full" />
 
-          {mode === 'demo' && (
-            <span
-              className="pointer-events-none absolute top-3 left-3 rounded border border-dashed border-state-waiting/60 bg-ink-950/70 px-1.5 py-0.5 font-mono text-[10px] tracking-wide text-state-waiting uppercase"
-              aria-hidden="true"
-            >
-              {t('app.demo.watermark')}
-            </span>
-          )}
-
-          {stale && (
-            <span
-              role="status"
-              className="pointer-events-none absolute top-3 left-3 z-10 inline-flex items-center gap-1.5 rounded border border-state-error/60 bg-ink-950/80 px-1.5 py-0.5 font-mono text-[10px] tracking-wide text-state-error uppercase"
-              title={t('app.stale.title')}
-            >
-              <span className="inline-flex size-1.5 rounded-full bg-state-error" aria-hidden="true" />
-              {t('app.stale.chip')}
-              <span className="sr-only">: {t('app.stale.title')}</span>
-            </span>
+          {(mode === 'demo' || stale) && (
+            <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-col items-start gap-1.5">
+              {mode === 'demo' && (
+                <span
+                  className="rounded border border-dashed border-state-waiting/60 bg-ink-950/70 px-1.5 py-0.5 font-mono text-[10px] tracking-wide text-state-waiting uppercase"
+                  aria-hidden="true"
+                >
+                  {t('app.demo.watermark')}
+                </span>
+              )}
+              {stale && (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1.5 rounded border border-state-error/60 bg-ink-950/80 px-1.5 py-0.5 font-mono text-[10px] tracking-wide text-state-error uppercase"
+                  title={t('app.stale.title')}
+                >
+                  <span className="inline-flex size-1.5 rounded-full bg-state-error" aria-hidden="true" />
+                  {t('app.stale.chip')}
+                  <span className="sr-only">: {t('app.stale.title')}</span>
+                </span>
+              )}
+            </div>
           )}
 
           {showOffline && <OfflineOverlay onDismiss={() => setOfflineDismissed(true)} />}
 
           {mode === 'live' && !showOffline && (
-            <OfficeChat
-              className={cx(
-                hasSelection && 'max-sm:hidden',
-                // sit above camera controls on the left; leave room for detail sheet on phones
-              )}
-            />
+            <>
+              <AgentRoster className={cx(hasSelection && 'max-sm:hidden')} />
+              <MiniMap className={cx(hasSelection && 'max-sm:hidden')} />
+              <GhostSightingBridge />
+              <PresenceBridge />
+              <WhisperBridge />
+              <OfficeChat
+                className={cx(
+                  hasSelection && 'max-sm:hidden',
+                  // bottom-left company channel; roster sits top-left so they do not overlap
+                )}
+              />
+            </>
           )}
 
           <CameraControls

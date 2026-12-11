@@ -1,11 +1,19 @@
 /**
  * Bottom-left WoW-style company channel — absorbs former TaskIntake features:
- * model pick, crew status, progress, run-after-typing, Ollama badge, preferred model.
+ * model pick, progress, run-after-typing, Ollama badge, preferred model.
+ * Live crew roster lives in AgentRoster (separate collapsible panel).
  * Messages go to Chief of Staff; workspace lock + task routing happen server-side.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../i18n/index.ts';
-import { useOfficeStore } from '../state/store.ts';
+import { useOfficeStore, type SessionWhisper } from '../state/store.ts';
+import {
+  ensureLocalAgentSession,
+  officeChatStatusFingerprint,
+  refreshLocalAgentStatus,
+  subscribeLocalAgentStatus,
+  type LocalAgentStatusPayload,
+} from './localAgentStatus.ts';
 import { cx } from './ui.tsx';
 
 interface ChatModelDetail {
@@ -26,6 +34,8 @@ interface TaskStatusRecord {
   id?: string;
   phase?: string;
   error?: string;
+  agentId?: string;
+  agentName?: string;
   progress?: TaskProgressEntry[];
   result?: { summary?: string; ok?: boolean };
 }
@@ -38,13 +48,67 @@ interface PoolMember {
   status: string;
 }
 
+type CosStandbyPhase = 'steady' | 'failing' | 'promoting' | 'active_standby' | 'recovering';
+
+const COS_STANDBY_PHASES = new Set<CosStandbyPhase>([
+  'steady',
+  'failing',
+  'promoting',
+  'active_standby',
+  'recovering',
+]);
+
+type CosStandbyMode = 'visual' | 'protected' | 'failover';
+
+interface CosStandbyStatus {
+  phase: CosStandbyPhase;
+  activeId: string;
+  teleportT: Record<string, number>;
+  mode?: CosStandbyMode;
+}
+
+function readCosStandbyMode(raw: unknown): CosStandbyMode {
+  if (raw === 'visual' || raw === 'protected' || raw === 'failover') return raw;
+  return 'protected';
+}
+
+function readCosStandby(raw: unknown): CosStandbyStatus | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const phase = o.phase;
+  const activeId = o.activeId;
+  if (typeof phase !== 'string' || !COS_STANDBY_PHASES.has(phase as CosStandbyPhase)) return null;
+  if (typeof activeId !== 'string' || !activeId) return null;
+  const teleportT: Record<string, number> = {};
+  if (o.teleportT && typeof o.teleportT === 'object') {
+    for (const [k, v] of Object.entries(o.teleportT as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v)) teleportT[k] = v;
+    }
+  }
+  return { phase: phase as CosStandbyPhase, activeId, teleportT, mode: readCosStandbyMode(o.mode) };
+}
+
+function sameCosStandby(
+  prev: { phase: string; activeId: string; teleportT: Record<string, number>; mode?: string } | null,
+  next: CosStandbyStatus,
+): boolean {
+  if (!prev || prev.phase !== next.phase || prev.activeId !== next.activeId) return false;
+  if ((prev.mode ?? 'protected') !== (next.mode ?? 'protected')) return false;
+  const prevKeys = Object.keys(prev.teleportT);
+  const nextKeys = Object.keys(next.teleportT);
+  if (prevKeys.length !== nextKeys.length) return false;
+  return nextKeys.every((k) => prev.teleportT[k] === next.teleportT[k]);
+}
+
 interface AgentStatus {
   busy?: boolean;
   workspace?: string | null;
-  workMode?: 'repo' | 'doodat';
+  workMode?: 'repo' | 'dodat';
   activeTaskId?: string | null;
   tasks?: Record<string, TaskStatusRecord>;
   pool?: PoolMember[];
+  /** Hot-standby closet: phase, active replica, teleport weights. */
+  cosStandby?: unknown;
   ollama?: {
     ok?: boolean;
     model?: string | null;
@@ -84,6 +148,7 @@ interface HistoryRecord {
   ts: number;
   iso: string;
   kind: string;
+  tags?: string[];
   author: { id: string; name: string };
   relay: { via: string; label: string } | null;
   text: string;
@@ -96,16 +161,17 @@ interface OfficeChatProps {
   className?: string;
 }
 
-const PREFERRED_KEY = 'doodat-preferred-ollama-model';
-const COLLAPSED_KEY = 'doodat-company-chat-collapsed';
-const COLLAPSED_KEY_LEGACY = 'doodat-cocompany-chat-collapsed';
+const PREFERRED_KEY = 'dodat-preferred-ollama-model';
+const COLLAPSED_KEY = 'dodat-company-chat-collapsed';
+const COLLAPSED_KEY_LEGACY = 'dodat-cocompany-chat-collapsed';
 
 function readCollapsed(): boolean {
   try {
+    // Default collapsed on first visit — only expand when user explicitly chose '0'.
     const v = localStorage.getItem(COLLAPSED_KEY) ?? localStorage.getItem(COLLAPSED_KEY_LEGACY);
-    return v === '1';
+    return v !== '0';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -119,7 +185,7 @@ function writeCollapsed(collapsed: boolean) {
 
 function readHmrDraft(): { task?: string; model?: string } {
   try {
-    const raw = sessionStorage.getItem('doodat-hmr-draft');
+    const raw = sessionStorage.getItem('dodat-hmr-draft');
     if (!raw) return {};
     return JSON.parse(raw) as { task?: string; model?: string };
   } catch {
@@ -178,6 +244,97 @@ const MENTION_TARGETS: ReadonlyArray<{ id: string; name: string; color: string }
   { id: 'pool-cfo', name: 'Chief Financial Officer', color: '#34D399' },
 ].sort((a, b) => b.name.length - a.name.length);
 
+/** Self-aside: agent talking to themselves, not a directed whisper. */
+export function isSelfAside(m: { kind?: string; tags?: string[] }): boolean {
+  return m.kind === 'aside' || Boolean(m.tags?.includes('aside'));
+}
+
+/**
+ * Soft self-talk that belongs in whispers / Hist, not the live company list.
+ * Defense-in-depth: server may already route asides to whispers; hide if they leak.
+ * Patrol vitals stay visible (styled distinctly); ordinary banter stays on-channel.
+ */
+export function isLiveFeedHidden(m: { kind?: string; tags?: string[] }): boolean {
+  return isSelfAside(m);
+}
+
+/** Patrol probe / escalation vitals — keep visible, never mute like fluff. */
+export function isPatrolVital(m: { tags?: string[] }): boolean {
+  return Boolean(m.tags?.includes('patrol'));
+}
+
+export type ProgressRole = 'parent' | 'delegate' | 'child';
+
+export interface ProgressDisplayLine {
+  entry: TaskProgressEntry;
+  role: ProgressRole;
+  childLabel?: string;
+  active: boolean;
+  done: boolean;
+}
+
+/** Extract child agent name from delegate.* detail (`Parent → Child …`). */
+export function parseDelegateChildLabel(detail?: string): string | undefined {
+  if (!detail) return undefined;
+  const m = detail.match(/→\s*([^(]+?)(?:\s*\(|\s+task=|$)/);
+  const name = m?.[1]?.trim();
+  return name || undefined;
+}
+
+/**
+ * Annotate flat `TaskRecord.progress` with parent vs child roles.
+ * Nested work is not a separate TaskRecord tree — child loops pipe into the parent
+ * progress array via shared `onProgress`, delimited by `delegate.pool` / `delegate.ephemeral`
+ * and closed by `tool.ok|tool.err` on `delegate_task`.
+ */
+export function annotateProgressLines(entries: TaskProgressEntry[]): ProgressDisplayLine[] {
+  let inChild = false;
+  let childLabel: string | undefined;
+  const out: ProgressDisplayLine[] = [];
+  for (const entry of entries) {
+    const ev = entry.event;
+    if (ev === 'delegate.pool' || ev === 'delegate.ephemeral') {
+      inChild = true;
+      childLabel = parseDelegateChildLabel(entry.detail);
+      out.push({ entry, role: 'delegate', childLabel, active: false, done: false });
+      continue;
+    }
+    if (ev === 'loop.start') {
+      const depthMatch = entry.detail?.match(/depth=(\d+)/);
+      const depth = depthMatch ? Number(depthMatch[1]) : 0;
+      inChild = depth > 0;
+      if (!inChild) childLabel = undefined;
+      out.push({
+        entry,
+        role: inChild ? 'child' : 'parent',
+        childLabel: inChild ? childLabel : undefined,
+        active: false,
+        done: false,
+      });
+      continue;
+    }
+    if ((ev === 'tool.ok' || ev === 'tool.err') && /^delegate_task\b/i.test(entry.detail ?? '')) {
+      out.push({ entry, role: 'delegate', childLabel, active: false, done: true });
+      inChild = false;
+      childLabel = undefined;
+      continue;
+    }
+    out.push({
+      entry,
+      role: inChild ? 'child' : 'parent',
+      childLabel: inChild ? childLabel : undefined,
+      active: false,
+      done: false,
+    });
+  }
+  if (out.length) {
+    const last = out[out.length - 1]!;
+    last.active = true;
+    for (let i = 0; i < out.length - 1; i++) out[i]!.done = true;
+  }
+  return out;
+}
+
 function renderMentionText(
   text: string,
   onWhisper?: (agentId: string, name: string) => void,
@@ -216,7 +373,7 @@ function renderMentionText(
   return nodes;
 }
 
-const ChatRow = memo(function ChatRow({
+export const ChatRow = memo(function ChatRow({
   m,
   showTime = false,
   onWhisper,
@@ -226,18 +383,52 @@ const ChatRow = memo(function ChatRow({
   onWhisper?: (agentId: string, name: string) => void;
 }) {
   const via = m.relayLabel || (m.relayVia === 'grok-build' ? 'Grok Build' : m.relayVia);
+  const aside = isSelfAside(m);
+  const patrol = !aside && isPatrolVital(m);
   return (
-    <li className="flex gap-2 text-[11px] leading-snug">
-      <span className="shrink-0 text-sm" aria-hidden="true">
+    <li
+      className={cx(
+        'flex gap-2 text-[11px] leading-snug',
+        aside && 'ml-2 border-l border-ink-700 pl-2',
+        patrol && 'rounded border border-state-working/35 bg-state-working/5 px-1.5 py-0.5',
+      )}
+      data-aside={aside ? 'true' : undefined}
+      data-patrol={patrol ? 'true' : undefined}
+    >
+      <span
+        className={cx(
+          'flex h-5 w-5 shrink-0 items-center justify-center rounded border border-ink-700 bg-ink-900 font-mono text-[12px] text-ink-200',
+          aside && 'opacity-70',
+          patrol && 'border-state-working/50 text-state-working',
+        )}
+        aria-hidden="true"
+        title="role icon"
+      >
         {m.face}
       </span>
       <div className="min-w-0">
         {showTime ? (
           <span className="mr-1.5 font-mono text-[9px] text-ink-500">{formatChatTime(m.ts)}</span>
         ) : null}
-        <span className="font-mono text-[10px] font-semibold" style={{ color: m.color }}>
+        <span className={cx('font-mono text-[10px] font-semibold', aside && 'italic')} style={{ color: m.color }}>
           {m.from}
         </span>
+        {aside ? (
+          <span
+            className="ml-1 rounded border border-ink-700 px-1 py-px font-mono text-[9px] uppercase tracking-wide text-ink-500"
+            title="Talking to themselves"
+          >
+            aside
+          </span>
+        ) : null}
+        {patrol ? (
+          <span
+            className="ml-1 rounded border border-state-working/50 px-1 py-px font-mono text-[9px] uppercase tracking-wide text-state-working"
+            title="Patrol probe vital"
+          >
+            patrol
+          </span>
+        ) : null}
         {via ? (
           <span
             className="ml-1 rounded border border-ink-600 px-1 py-px font-mono text-[9px] uppercase tracking-wide text-ink-400"
@@ -247,12 +438,16 @@ const ChatRow = memo(function ChatRow({
           </span>
         ) : null}
         {m.emote ? (
-          <span className="ml-1 inline-block text-[12px] leading-none" aria-label={`emote ${m.emote}`} title="emote">
+          <span className="ml-1 inline-block text-[12px] leading-none" aria-label={`mood ${m.emote}`} title="mood emote">
             {m.emote}
           </span>
         ) : null}
         {m.kind === 'emote' ? (
-          <span className="text-ink-400 italic"> {m.text}</span>
+          <span className="italic text-ink-400"> {m.text}</span>
+        ) : aside ? (
+          <span className="italic text-ink-400"> {m.text}</span>
+        ) : patrol ? (
+          <span className="text-ink-100"> {renderMentionText(m.text, onWhisper)}</span>
         ) : (
           <span className="text-ink-200"> {renderMentionText(m.text, onWhisper)}</span>
         )}
@@ -266,6 +461,7 @@ function historyToChatMessage(r: HistoryRecord): ChatMessage {
     id: r.id,
     ts: r.ts,
     kind: r.kind,
+    tags: r.tags,
     from: r.author.name,
     fromId: r.author.id,
     text: r.text,
@@ -281,8 +477,11 @@ export function OfficeChat({ className }: OfficeChatProps) {
   const t = useT();
   const setWorkspacePath = useOfficeStore((s) => s.setWorkspacePath);
   const setWorkMode = useOfficeStore((s) => s.setWorkMode);
+  const setCosStandby = useOfficeStore((s) => s.setCosStandby);
   const workMode = useOfficeStore((s) => s.workMode);
   const pushSpeech = useOfficeStore((s) => s.pushSpeech);
+  const whispers = useOfficeStore((s) => s.whispers);
+  const setStoreWhispers = useOfficeStore((s) => s.setWhispers);
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState(() => readHmrDraft().task || '');
@@ -294,9 +493,6 @@ export function OfficeChat({ className }: OfficeChatProps) {
   const [history, setHistory] = useState<HistoryRecord[]>([]);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
-  const [whispers, setWhispers] = useState<
-    Array<{ id: string; ts: number; from: string; to: string; text: string; mode: string; emote?: string }>
-  >([]);
   const [whisperTarget, setWhisperTarget] = useState<{ id: string; name: string } | null>(null);
   const [whisperDraft, setWhisperDraft] = useState('');
   const [whisperMode, setWhisperMode] = useState<'soft' | 'blocking'>('soft');
@@ -307,18 +503,20 @@ export function OfficeChat({ className }: OfficeChatProps) {
   const messagesFp = useRef('');
   const statusFp = useRef('');
 
-  const refreshStatus = useCallback(async () => {
-    try {
-      const r = await fetch('/api/local-agent/status');
-      if (!r.ok) return;
-      const body = (await r.json()) as AgentStatus;
-      const fp = `${body.workspace ?? ''}|${body.workMode ?? ''}|${body.activeTaskId ?? ''}|${body.busy ? 1 : 0}|${body.last?.phase ?? ''}|${body.pool?.map((p) => `${p.id}:${p.status}`).join(',') ?? ''}`;
+  const applyStatus = useCallback(
+    (body: LocalAgentStatusPayload | null) => {
+      if (!body) return;
+      const fp = officeChatStatusFingerprint(body);
       if (fp !== statusFp.current) {
         statusFp.current = fp;
-        setStatus(body);
+        setStatus(body as AgentStatus);
       }
       setWorkspacePath(body.workspace ?? null);
-      if (body.workMode === 'doodat' || body.workMode === 'repo') setWorkMode(body.workMode);
+      if (body.workMode === 'dodat' || body.workMode === 'repo') setWorkMode(body.workMode);
+      const standby = readCosStandby(body.cosStandby);
+      if (standby && !sameCosStandby(useOfficeStore.getState().cosStandby, standby)) {
+        setCosStandby(standby);
+      }
       setModel((prev) => {
         const details = body.ollama?.chatModelDetails ?? [];
         const names =
@@ -334,10 +532,9 @@ export function OfficeChat({ className }: OfficeChatProps) {
         if (huihui) return huihui;
         return body.ollama?.model || names[0] || '';
       });
-    } catch {
-      /* offline */
-    }
-  }, [setWorkspacePath, setWorkMode]);
+    },
+    [setCosStandby, setWorkspacePath, setWorkMode],
+  );
 
   const refreshChat = useCallback(async () => {
     try {
@@ -346,7 +543,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
       const body = (await r.json()) as {
         messages?: ChatMessage[];
         workspace?: string | null;
-        workMode?: 'repo' | 'doodat';
+        workMode?: 'repo' | 'dodat';
       };
       const list = body.messages ?? [];
       const fp = list.length ? `${list.length}:${list[list.length - 1]?.id ?? ''}` : '0';
@@ -355,7 +552,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
         setMessages(list);
       }
       if (body.workspace !== undefined) setWorkspacePath(body.workspace);
-      if (body.workMode === 'doodat' || body.workMode === 'repo') setWorkMode(body.workMode);
+      if (body.workMode === 'dodat' || body.workMode === 'repo') setWorkMode(body.workMode);
       for (const m of list) {
         if (seenSpeech.current.has(m.id)) continue;
         if (m.kind === 'system' && !m.assignTo) continue;
@@ -367,6 +564,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
           color: m.color,
           emote: m.emote,
           viaLabel: m.relayLabel || (m.relayVia === 'grok-build' ? 'Grok Build' : m.relayVia),
+          aside: isSelfAside(m),
           ttlMs: m.kind === 'task' ? 12_000 : 8_000,
         });
       }
@@ -390,16 +588,17 @@ export function OfficeChat({ className }: OfficeChatProps) {
     }
   }, []);
 
-  const refreshWhispers = useCallback(async () => {
+  /** One-shot into the shared store (WhisperBridge already polls; used after POST). */
+  const pullWhispersIntoStore = useCallback(async () => {
     try {
-      const r = await fetch('/api/local-agent/whispers');
+      const r = await fetch('/api/local-agent/whispers?limit=200');
       if (!r.ok) return;
-      const body = (await r.json()) as { whispers?: typeof whispers };
-      setWhispers(body.whispers ?? []);
+      const body = (await r.json()) as { whispers?: SessionWhisper[] };
+      setStoreWhispers(body.whispers ?? []);
     } catch {
       /* offline */
     }
-  }, []);
+  }, [setStoreWhispers]);
 
   const openWhisperTo = useCallback((id: string, name: string) => {
     setWhisperTarget({ id, name });
@@ -408,14 +607,15 @@ export function OfficeChat({ className }: OfficeChatProps) {
       setCollapsed(false);
       writeCollapsed(false);
     }
-    void refreshWhispers();
-  }, [collapsed, refreshWhispers]);
+  }, [collapsed]);
 
   const sendWhisper = useCallback(async () => {
     if (!whisperTarget || !whisperDraft.trim()) return;
     try {
+      await ensureLocalAgentSession();
       const r = await fetch('/api/local-agent/whispers', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           fromId: 'matthew',
@@ -431,19 +631,23 @@ export function OfficeChat({ className }: OfficeChatProps) {
       }
       setWhisperDraft('');
       setErr(null);
-      await refreshWhispers();
+      await pullWhispersIntoStore();
     } catch {
       setErr('whisper_offline');
     }
-  }, [whisperDraft, whisperMode, whisperTarget, refreshWhispers]);
+  }, [whisperDraft, whisperMode, whisperTarget, pullWhispersIntoStore]);
 
+  // Shared status poller (~2s) — no duplicate /status interval here.
+  useEffect(() => subscribeLocalAgentStatus(applyStatus), [applyStatus]);
+
+  // Chat log still polls independently (different endpoint).
   useEffect(() => {
     const poll = async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       if (pollInflight.current) return;
       pollInflight.current = true;
       try {
-        await Promise.all([refreshStatus(), refreshChat()]);
+        await refreshChat();
       } finally {
         pollInflight.current = false;
       }
@@ -458,7 +662,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [refreshStatus, refreshChat]);
+  }, [refreshChat]);
 
   useEffect(() => {
     const el = logRef.current;
@@ -486,8 +690,10 @@ export function OfficeChat({ className }: OfficeChatProps) {
     setBusy(true);
     writePreferredModel(model);
     try {
+      await ensureLocalAgentSession();
       const res = await fetch('/api/local-agent/chat', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: payload, model: model || undefined, forceTask }),
       });
@@ -502,12 +708,12 @@ export function OfficeChat({ className }: OfficeChatProps) {
         return;
       }
       if (body.workspace !== undefined) setWorkspacePath(body.workspace);
-      if ((body as { workMode?: string }).workMode === 'doodat' || (body as { workMode?: string }).workMode === 'repo') {
-        setWorkMode((body as { workMode: 'repo' | 'doodat' }).workMode);
+      if ((body as { workMode?: string }).workMode === 'dodat' || (body as { workMode?: string }).workMode === 'repo') {
+        setWorkMode((body as { workMode: 'repo' | 'dodat' }).workMode);
       }
       setText('');
       await refreshChat();
-      await refreshStatus();
+      await refreshLocalAgentStatus();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -522,7 +728,15 @@ export function OfficeChat({ className }: OfficeChatProps) {
     (status?.activeTaskId && status.tasks?.[status.activeTaskId]) ||
     (status?.busy && status.tasks ? Object.values(status.tasks)[0] : undefined) ||
     status?.last;
-  const progressLines = (liveTask?.progress ?? []).slice(-6);
+  const liveFeedMessages = useMemo(() => messages.filter((m) => !isLiveFeedHidden(m)), [messages]);
+  const progressLines = useMemo(
+    () => annotateProgressLines((liveTask?.progress ?? []).slice(-10)),
+    [liveTask?.progress],
+  );
+  const progressAgent =
+    liveTask?.agentName ||
+    status?.pool?.find((p) => p.id === liveTask?.agentId)?.name ||
+    null;
   const ws = status?.workspace;
 
   const toggleCollapsed = () => {
@@ -553,17 +767,17 @@ export function OfficeChat({ className }: OfficeChatProps) {
     >
       <div
         className={cx(
-          'flex items-center justify-between gap-2 px-3 py-2',
+          'flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2.5 py-1.5',
           !collapsed && 'border-b border-ink-800',
         )}
       >
-        <h2 className="font-mono text-[11px] font-semibold tracking-wide text-ink-200 uppercase">
-          Office company channel
+        <h2 className="min-w-0 truncate font-mono text-[10px] font-semibold tracking-wide text-ink-200 uppercase">
+          Company channel
         </h2>
-        <div className="flex items-center gap-1.5">
+        <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
           <span
             className={cx(
-              'rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase',
+              'rounded border px-1 py-px font-mono text-[9px] uppercase leading-none',
               ollamaOk ? 'border-state-available/50 text-state-available' : 'border-state-error/50 text-state-error',
             )}
           >
@@ -579,7 +793,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
               openHistory();
             }}
             className={cx(
-              'rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase hover:border-ink-500 hover:text-ink-100',
+              'rounded border px-1 py-px font-mono text-[9px] uppercase leading-none hover:border-ink-500 hover:text-ink-100',
               panel === 'history'
                 ? 'border-ink-500 text-ink-100'
                 : 'border-ink-700 text-ink-300',
@@ -587,7 +801,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
             aria-pressed={panel === 'history'}
             title={panel === 'history' ? 'Back to live channel' : 'Open channel history log'}
           >
-            History
+            Hist
           </button>
           <button
             type="button"
@@ -601,33 +815,32 @@ export function OfficeChat({ className }: OfficeChatProps) {
                 setCollapsed(false);
                 writeCollapsed(false);
               }
-              void refreshWhispers();
             }}
             className={cx(
-              'rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase hover:border-ink-500 hover:text-ink-100',
+              'rounded border px-1 py-px font-mono text-[9px] uppercase leading-none hover:border-ink-500 hover:text-ink-100',
               panel === 'whispers' ? 'border-ink-500 text-ink-100' : 'border-ink-700 text-ink-300',
             )}
             aria-pressed={panel === 'whispers'}
             title="Private whispers"
           >
-            Whisper
+            Wisp
           </button>
           <button
             type="button"
             onClick={toggleCollapsed}
-            className="rounded border border-ink-700 px-1.5 py-0.5 font-mono text-[10px] text-ink-300 uppercase hover:border-ink-500 hover:text-ink-100"
+            className="rounded border border-ink-700 px-1 py-px font-mono text-[9px] uppercase leading-none text-ink-300 hover:border-ink-500 hover:text-ink-100"
             aria-expanded={!collapsed}
             aria-controls="company-chat-body"
             title={collapsed ? 'Expand company channel' : 'Collapse company channel'}
           >
-            {collapsed ? 'Expand' : 'Collapse'}
+            {collapsed ? '+' : '−'}
           </button>
         </div>
       </div>
 
       {collapsed ? (
         <p className="px-3 pb-2 font-mono text-[10px] leading-snug text-ink-500">
-          {workMode === 'doodat' ? 'doodat.ai' : ws ? 'repo locked' : 'no workspace'} · {messages.length} msgs · Chief of Staff
+          {workMode === 'dodat' ? 'dodat.ai' : ws ? 'repo locked' : 'no workspace'} · {liveFeedMessages.length} msgs · Chief of Staff
         </p>
       ) : (
       <div id="company-chat-body">
@@ -657,29 +870,12 @@ export function OfficeChat({ className }: OfficeChatProps) {
           </p>
         )}
         <p className="truncate font-mono text-[10px] text-ink-400" title={ws || undefined}>
-          {workMode === 'doodat'
-            ? 'mode · doodat.ai (LED TV)'
+          {workMode === 'dodat'
+            ? 'mode · dodat.ai'
             : ws
               ? `workspace · ${ws}`
-              : 'workspace · none (path or doodat.ai)'}
+              : 'workspace · none (path or dodat.ai)'}
         </p>
-        {status?.pool && status.pool.length > 0 && (
-          <ul className="flex flex-wrap gap-1" aria-label={t('app.task.crew')}>
-            {status.pool.map((m) => (
-              <li
-                key={m.id}
-                title={m.roleLabel}
-                className={cx(
-                  'rounded border px-1.5 py-0.5 font-mono text-[10px]',
-                  m.status === 'busy' ? 'border-state-working/50 text-state-working' : 'border-ink-700 text-ink-300',
-                )}
-              >
-                {m.name}
-                <span className="text-ink-500"> · {m.status}</span>
-              </li>
-            ))}
-          </ul>
-        )}
         <p className="text-[10px] leading-snug text-ink-500" title={status?.runtimes?.lookatmyquant?.note}>
           {t('app.task.lamqNote')}
         </p>
@@ -782,7 +978,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
       ) : (
       <div ref={logRef} className="max-h-48 min-h-[8rem] overflow-y-auto px-3 py-2" aria-live="polite">
         <ul className="space-y-1.5">
-          {messages.map((m) => (
+          {liveFeedMessages.map((m) => (
             <ChatRow key={m.id} m={m} onWhisper={openWhisperTo} />
           ))}
         </ul>
@@ -790,16 +986,52 @@ export function OfficeChat({ className }: OfficeChatProps) {
       )}
 
       {progressLines.length > 0 && (
-        <div className="max-h-20 overflow-y-auto border-t border-ink-800 px-3 py-1.5" aria-live="polite">
-          <p className="mb-0.5 font-mono text-[9px] tracking-wide text-ink-500 uppercase">{t('app.task.progress')}</p>
-          <ul className="space-y-0.5 font-mono text-[10px] leading-snug text-ink-300">
-            {progressLines.map((p, i) => (
-              <li key={`${p.ts}-${p.event}-${i}`} className="truncate" title={p.detail || p.event}>
-                <span className="text-ink-500">{new Date(p.ts).toLocaleTimeString()}</span>{' '}
-                <span className="text-brand">{p.event}</span>
-                {p.detail ? ` · ${p.detail}` : ''}
-              </li>
-            ))}
+        <div className="max-h-28 overflow-y-auto border-t border-ink-800 px-3 py-1.5" aria-live="polite">
+          <p className="mb-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[9px] tracking-wide text-ink-500 uppercase">
+            <span>{t('app.task.progress')}</span>
+            {progressAgent ? <span className="normal-case tracking-normal text-ink-400">· {progressAgent}</span> : null}
+          </p>
+          <ul className="space-y-0.5 font-mono text-[10px] leading-snug">
+            {progressLines.map((p, i) => {
+              const nested = p.role === 'child' || p.role === 'delegate';
+              const title = [p.entry.detail || p.entry.event, p.childLabel ? `via ${p.childLabel}` : '']
+                .filter(Boolean)
+                .join(' · ');
+              return (
+                <li
+                  key={`${p.entry.ts}-${p.entry.event}-${i}`}
+                  className={cx(
+                    'truncate',
+                    nested && 'ml-2 border-l border-ink-600 pl-1.5',
+                    p.active ? 'text-ink-100' : p.done ? 'text-ink-500' : 'text-ink-300',
+                  )}
+                  title={title}
+                  data-progress-role={p.role}
+                  data-progress-active={p.active ? 'true' : undefined}
+                >
+                  <span className="text-ink-500">{new Date(p.entry.ts).toLocaleTimeString()}</span>{' '}
+                  {p.role === 'delegate' ? (
+                    <span className="text-state-working">
+                      {p.done ? '↩' : '↳'} {p.childLabel || t('app.task.progressChild')}
+                    </span>
+                  ) : p.role === 'child' ? (
+                    <span className="text-state-working/90">{p.childLabel ? `${p.childLabel} · ` : ''}{p.entry.event}</span>
+                  ) : (
+                    <span className={p.active ? 'text-brand' : 'text-brand/70'}>{p.entry.event}</span>
+                  )}
+                  {p.active ? (
+                    <span className="ml-1 rounded border border-brand/40 px-1 py-px text-[8px] uppercase tracking-wide text-brand">
+                      {t('app.task.progressLive')}
+                    </span>
+                  ) : null}
+                  {p.entry.detail && p.role !== 'delegate' ? (
+                    <span className={p.active ? 'text-ink-300' : 'text-ink-600'}>{` · ${p.entry.detail}`}</span>
+                  ) : p.role === 'delegate' && p.entry.detail ? (
+                    <span className="text-ink-500">{` · ${p.entry.event}`}</span>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -843,7 +1075,7 @@ export function OfficeChat({ className }: OfficeChatProps) {
             type="button"
             onClick={() => void send(true)}
             disabled={!ollamaOk || !text.trim() || busy || agentBusy || (workMode === 'repo' && !ws)}
-            title={workMode === 'repo' && !ws ? 'Lock a workspace first (or say doodat.ai)' : t('app.task.submit')}
+            title={workMode === 'repo' && !ws ? 'Lock a workspace first (or say dodat.ai)' : t('app.task.submit')}
             className={cx(
               'rounded border px-2 py-1.5 font-mono text-[11px] font-semibold tracking-wide uppercase transition',
               !ollamaOk || !text.trim() || busy || agentBusy || (workMode === 'repo' && !ws)

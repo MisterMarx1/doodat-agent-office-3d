@@ -50,7 +50,10 @@ async function main(): Promise<number> {
   const preferredModel = process.env.AGENT_OFFICE_MODEL || status0.ollama.model || undefined;
   const enqRes = await fetch(`${base}/api/local-agent/task`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-agent-office-token': TOKEN,
+    },
     body: JSON.stringify({ task: taskText, model: preferredModel }),
   });
     const enqBody = (await enqRes.json()) as { id?: string; model?: string; error?: string };

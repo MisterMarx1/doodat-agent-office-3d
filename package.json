@@ -1,8 +1,8 @@
 {
-  "name": "doodat-agent-office-3d",
+  "name": "dodat-agent-office-3d",
   "version": "0.1.0",
-  "description": "Doodat fork of Agent Office 3D — your AI agents in a virtual office, driven by local Ollama/Qwen and Claude Code hooks.",
-  "author": "Matthew (doodat) — based on Agent Office 3D by Vitor Menoli (https://vitormenoli.com/)",
+  "description": "Dodat fork of Agent Office 3D — your AI agents in a virtual office, driven by local Ollama/Qwen and Claude Code hooks.",
+  "author": "Matthew (dodat) — based on Agent Office 3D by Vitor Menoli (https://vitormenoli.com/)",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -45,6 +45,7 @@
     "templates": "node scripts/workspace-templates.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "smoke:dist": "node scripts/smoke-dist-server.mjs",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build && npm run build:pages"

@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSnapshot } from '../../shared/protocol.ts';
 import { useOfficeStore } from '../state/store.ts';
+import { AgentRoster } from './AgentRoster.tsx';
 import { DetailPanel } from './DetailPanel.tsx';
 import { isStaleLive } from './hooks.ts';
 import { Sidebar } from './Sidebar.tsx';
@@ -112,6 +113,31 @@ describe('DetailPanel', () => {
     act(() => useOfficeStore.getState().setConnection({ status: 'reconnecting' }));
     expect(container.textContent).toContain('Offline — showing last known state');
   });
+
+  it('shows session whispers for the selected agent and clears the unread badge', () => {
+    const s = useOfficeStore.getState();
+    s.upsertAgent(agent({ key: 'ollama:pool-coder', sessionId: 'pool-coder', name: 'Coder', shortId: 'coder' }));
+    s.setWhispers([
+      {
+        id: 'w1',
+        ts: Date.now(),
+        from: 'Coder',
+        fromId: 'pool-coder',
+        to: 'Chief of Staff',
+        toId: 'pool-cos',
+        text: 'Need a review',
+        mode: 'soft',
+      },
+    ]);
+    s.select('ollama:pool-coder');
+    render(<DetailPanel onClose={() => {}} />);
+    expect(container.textContent).toContain('Session whispers');
+    expect(container.textContent).toContain('Need a review');
+    expect(container.textContent).toContain('Coder');
+    const seen = useOfficeStore.getState().whisperSeenAtByKey['ollama:pool-coder'];
+    expect(typeof seen).toBe('number');
+    expect(seen!).toBeGreaterThan(0);
+  });
 });
 
 describe('Sidebar', () => {
@@ -164,5 +190,161 @@ describe('Sidebar', () => {
     useOfficeStore.getState().setConnection({ mode: 'demo', status: 'offline' });
     render(<Sidebar mode="demo" open docked onClose={() => {}} />);
     expect(container.textContent).not.toContain('showing last known state');
+  });
+});
+
+describe('AgentRoster', () => {
+  beforeEach(async () => {
+    const { __resetLocalAgentStatusForTests } = await import('./localAgentStatus.ts');
+    __resetLocalAgentStatusForTests();
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+    });
+    localStorage.removeItem('dodat-agent-roster-collapsed');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          pool: [
+            {
+              id: 'pool-coder',
+              name: 'Coder',
+              specialty: 'coder',
+              roleLabel: 'Writes and edits files',
+              status: 'idle',
+              face: '⌁',
+            },
+            {
+              id: 'pool-cos',
+              name: 'Chief of Staff',
+              specialty: 'cos',
+              roleLabel: 'Routes chat · guards the crew',
+              status: 'busy',
+              face: '◈',
+            },
+          ],
+          tasks: {},
+        }),
+      ),
+    );
+  });
+
+  afterEach(async () => {
+    const { __resetLocalAgentStatusForTests } = await import('./localAgentStatus.ts');
+    __resetLocalAgentStatusForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders live crew rows and collapses independently', async () => {
+    render(<AgentRoster />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Default: collapsed (no prior preference).
+    expect(container.textContent).toMatch(/2 agents/);
+    expect(container.querySelector('#agent-roster-body')).toBeNull();
+
+    act(() => button('Expand').click());
+    expect(localStorage.getItem('dodat-agent-roster-collapsed')).toBe('0');
+    expect(container.textContent).toContain('Coder');
+    expect(container.textContent).toContain('Chief of Staff');
+    expect(container.textContent).toContain('⌁');
+    expect(container.textContent).toContain('◈');
+
+    act(() => button('Collapse').click());
+    expect(localStorage.getItem('dodat-agent-roster-collapsed')).toBe('1');
+    expect(container.textContent).toMatch(/2 agents/);
+    expect(container.querySelector('#agent-roster-body')).toBeNull();
+  });
+
+  it('Labels and Bubbles toggles are independent persisted settings', async () => {
+    useOfficeStore.getState().updateSettings({ showLabels: true, showSpeechBubbles: true });
+    render(<AgentRoster />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => button('Labels').click());
+    expect(useOfficeStore.getState().settings.showLabels).toBe(false);
+    expect(useOfficeStore.getState().settings.showSpeechBubbles).toBe(true);
+    act(() => button('Bubbles').click());
+    expect(useOfficeStore.getState().settings.showSpeechBubbles).toBe(false);
+    expect(useOfficeStore.getState().settings.showLabels).toBe(false);
+    act(() => button('Bubbles').click());
+    expect(useOfficeStore.getState().settings.showSpeechBubbles).toBe(true);
+    expect(useOfficeStore.getState().settings.showLabels).toBe(false);
+  });
+});
+
+describe('pushSpeech', () => {
+  it('stores face + text + emote keyed by agent for 3D bubbles', () => {
+    useOfficeStore.getState().pushSpeech('ollama:pool-coder', {
+      face: '⌁',
+      text: 'Shipping the roster panel.',
+      color: '#6EE7D8',
+      emote: '😊',
+      ttlMs: 8_000,
+    });
+    const bubble = useOfficeStore.getState().speechByKey['ollama:pool-coder'];
+    expect(bubble?.face).toBe('⌁');
+    expect(bubble?.text).toBe('Shipping the roster panel.');
+    expect(bubble?.emote).toBe('😊');
+    expect(bubble?.aside).toBeUndefined();
+    expect(bubble!.until).toBeGreaterThan(Date.now());
+  });
+
+  it('keeps the aside flag on self-talk bubbles', () => {
+    useOfficeStore.getState().pushSpeech('ollama:pool-coder', {
+      face: '⌁',
+      text: 'One more point. Focus.',
+      color: '#6EE7D8',
+      aside: true,
+      ttlMs: 8_000,
+    });
+    const bubble = useOfficeStore.getState().speechByKey['ollama:pool-coder'];
+    expect(bubble?.aside).toBe(true);
+    expect(bubble?.text).toBe('One more point. Focus.');
+  });
+
+  it('showSpeechBubbles setting defaults on and is independent of showLabels', () => {
+    expect(useOfficeStore.getState().settings.showSpeechBubbles).toBe(true);
+    useOfficeStore.getState().updateSettings({ showLabels: false, showSpeechBubbles: true });
+    expect(useOfficeStore.getState().settings.showLabels).toBe(false);
+    expect(useOfficeStore.getState().settings.showSpeechBubbles).toBe(true);
+    useOfficeStore.getState().updateSettings({ showSpeechBubbles: false });
+    expect(useOfficeStore.getState().settings.showLabels).toBe(false);
+    expect(useOfficeStore.getState().settings.showSpeechBubbles).toBe(false);
+  });
+
+  it('pruneSpeech drops expired bubbles and keeps live ones', () => {
+    const now = Date.now();
+    useOfficeStore.setState({
+      speechByKey: {
+        'ollama:pool-coder': {
+          face: '⌁',
+          text: 'gone',
+          color: '#6EE7D8',
+          until: now - 1_000,
+        },
+        'ollama:pool-cos': {
+          face: '◉',
+          text: 'still talking',
+          color: '#F5C542',
+          until: now + 5_000,
+        },
+      },
+    });
+    useOfficeStore.getState().pruneSpeech(now);
+    const speech = useOfficeStore.getState().speechByKey;
+    expect(speech['ollama:pool-coder']).toBeUndefined();
+    expect(speech['ollama:pool-cos']?.text).toBe('still talking');
   });
 });

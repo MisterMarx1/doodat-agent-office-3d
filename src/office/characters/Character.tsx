@@ -4,19 +4,25 @@
  * the component is keyed by agent.key and only its props (latest snapshot) change.
  */
 import { createRef, memo, useEffect, useMemo, useRef } from 'react';
-import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { AgentSnapshot } from '../../../shared/protocol.ts';
 import { useOfficeStore } from '../../state/store.ts';
 import { pingPongPhase } from '../furniture/Animated.tsx';
 import { BRAND } from '../materials.ts';
+import { isInFrustum, shouldUpdateAgentFrame } from '../perf/frameHooks.ts';
 import { animationsOn, animSpeed, useScene } from '../runtime.ts';
 import { badgeTexture, blobShadowTexture, glyphTexture, ringTexture, type BadgeKind } from '../textures.ts';
 import { approach, clamp } from '../util/random.ts';
 import { AgentLabel } from './AgentLabel.tsx';
 import { Confetti } from './Confetti.tsx';
 import type { AgentSim } from './crowd.ts';
+import { EngagementRings } from './EngagementRings.tsx';
 import { SpeechBubble } from './SpeechBubble.tsx';
+import { WhisperBadge } from './WhisperBadge.tsx';
+import { LeaderCrown } from '../player/LeaderCrown.tsx';
+import { hasUnreadWhispers } from '../../state/whispers.ts';
+import { PLACES, POI_BY_ID } from '../layout.ts';
 import { ARM_LEN, charGeo, HEAD_OFFSET, HEAD_R, HIP_Y, LEG_X, NECK_Y, SHOULDER_X, SHOULDER_Y } from './geometry.ts';
 import { lookFor, type Look } from './look.ts';
 
@@ -160,23 +166,36 @@ function badgeFor(state: AgentSnapshot['state']): BadgeKind | null {
   }
 }
 
+/** States that keep name labels mounted even when showLabels is off. */
+const LOUD_LABEL_STATES: ReadonlySet<AgentSnapshot['state']> = new Set(['waiting', 'error']);
+
 interface Props {
   sim: AgentSim<AgentSnapshot>;
   agent: AgentSnapshot;
-  showLabels: boolean;
+  /** Settings: always show labels. Default false → hover/select fade only. */
+  alwaysShowLabels: boolean;
   shadows: boolean;
+  /** Shared frustum from Characters (one build per frame). */
+  frustum: THREE.Frustum;
 }
 
-export const Character = memo(function Character({ sim, agent, showLabels, shadows }: Props) {
+export const Character = memo(function Character({ sim, agent, alwaysShowLabels, shadows, frustum }: Props) {
   const key = agent.key;
   const selected = useOfficeStore((s) => s.selectedKey === key);
   const hovered = useOfficeStore((s) => s.hoveredKey === key);
+  const showSpeechBubbles = useOfficeStore((s) => s.settings.showSpeechBubbles);
+  const hasSpeech = useOfficeStore((s) => {
+    const b = s.speechByKey[key];
+    return Boolean(b && b.until > Date.now());
+  });
+  const whisperUnread = useOfficeStore((s) => hasUnreadWhispers(s.whispers, key, s.whisperSeenAtByKey[key]));
   const { crowd } = useScene();
   const look = useMemo(() => lookFor(key), [key]);
   const g = charGeo();
   const mats = useMemo(() => createMats(agent.color, look), [agent.color, look]);
   useEffect(() => () => disposeMats(mats), [mats]);
   const baseScale = CHARACTER_SCALE * look.height * (agent.kind === 'subagent' ? SUBAGENT_SCALE : 1);
+  const hasCrown = key.includes('pool-ceo');
 
   const rig = useMemo(
     () => ({
@@ -253,12 +272,23 @@ export const Character = memo(function Character({ sim, agent, showLabels, shado
     document.body.style.cursor = '';
   };
 
+  const camera = useThree((s) => s.camera);
+  const frameN = useRef(0);
+
   useFrame((_, deltaRaw) => {
     const root = rig.root.current;
     const figure = rig.figure.current;
     const body = rig.body.current;
     if (!root || !figure || !body) return;
     const s = sim;
+    frameN.current += 1;
+    const inView = isInFrustum(frustum, camera, s.x, 1.0, s.z, 1.8);
+    if (!shouldUpdateAgentFrame(key, frameN.current, inView)) {
+      // Still keep world position in sync so labels/culling stay honest.
+      root.position.set(s.x, 0, s.z);
+      root.rotation.y = s.yaw;
+      return;
+    }
     const st = anim.current;
     const animate = animationsOn();
     const delta = Math.min(deltaRaw, 0.1);
@@ -388,9 +418,11 @@ export const Character = memo(function Character({ sim, agent, showLabels, shado
         Q.headRx = 0.32;
         break;
       case 'play': {
-        showPaddle = true;
-        const hit = s.spot?.id === 'poi:pingpong-1' ? 0 : 0.5;
-        if (animate) {
+        // Only swing when the partner is still at the other paddle — never into an empty table.
+        const duo = crowd.pingPongRallyLive();
+        showPaddle = duo;
+        if (duo && animate) {
+          const hit = s.spot?.id === 'poi:pingpong-1' ? 0 : 0.5;
           const pp = pingPongPhase(crowd.time);
           let d = Math.abs(pp - hit);
           d = Math.min(d, 1 - d);
@@ -399,13 +431,21 @@ export const Character = memo(function Character({ sim, agent, showLabels, shado
           Q.armRz = -0.35 - swing * 0.5;
           Q.bodyRy = -swing * 0.4;
           Q.bodyY = -0.02 + Math.abs(Math.sin(pp * Math.PI * 2)) * 0.015;
-        } else {
+          Q.armLx = -0.4;
+          Q.legL = 0.12;
+          Q.legR = -0.12;
+        } else if (duo) {
           Q.armRx = -0.6;
           Q.armRz = -0.35;
+          Q.armLx = -0.4;
+          Q.legL = 0.12;
+          Q.legR = -0.12;
+        } else {
+          // Partner gone — idle stance until crowd sends us elsewhere.
+          Q.armLx = Math.sin(t * 0.9 * tempo) * 0.04;
+          Q.armRx = -Q.armLx;
+          Q.headRy = Math.sin(t * 0.37 * tempo) * 0.25;
         }
-        Q.armLx = -0.4;
-        Q.legL = 0.12;
-        Q.legR = -0.12;
         break;
       }
       default:
@@ -578,6 +618,42 @@ export const Character = memo(function Character({ sim, agent, showLabels, shado
   const hairCapRot: [number, number, number] = [-0.5, 0, 0];
   const headY = HEAD_OFFSET;
 
+  // Cascading floor rings while settled on a real activity (not idle/look).
+  const engaged =
+    sim.settled &&
+    sim.phase === 'idle' &&
+    sim.activity !== 'idle' &&
+    sim.activity !== 'look' &&
+    sim.activity !== 'puzzled';
+  let objectDx: number | undefined;
+  let objectDz: number | undefined;
+  if (engaged) {
+    const res = sim.spot?.res;
+    if (res?.startsWith('poi:')) {
+      const poiId = res.slice(4);
+      if (poiId.startsWith('pingpong')) {
+        objectDx = PLACES.pingPong.x - sim.x;
+        objectDz = PLACES.pingPong.z - sim.z;
+      } else {
+        const poi = POI_BY_ID[poiId];
+        if (poi) {
+          const tx = poi.seat?.x ?? poi.approach.x;
+          const tz = poi.seat?.z ?? poi.approach.z;
+          objectDx = tx - sim.x;
+          objectDz = tz - sim.z;
+          // Stand-at POIs: nudge ring toward the furniture face, not under the feet.
+          if (!poi.seat && Math.hypot(objectDx, objectDz) < 0.2) {
+            objectDx = Math.sin(poi.yaw) * 0.5;
+            objectDz = Math.cos(poi.yaw) * 0.5;
+          }
+        }
+      }
+    } else if (sim.spot?.id.startsWith('desk:') || sim.activity === 'type' || sim.activity === 'laptop') {
+      objectDx = Math.sin(sim.yaw) * 0.55;
+      objectDz = Math.cos(sim.yaw) * 0.55;
+    }
+  }
+
   return (
     <group ref={rig.root} name={`agent:${key}`}>
       {/* floor decals */}
@@ -682,8 +758,33 @@ export const Character = memo(function Character({ sim, agent, showLabels, shado
         </group>
       </group>
       <Confetti sim={sim} height={1.5 * baseScale} />
-      {showLabels && <AgentLabel agent={agent} sim={sim} selected={selected} hovered={hovered} y={2.0 * baseScale + 0.04} />}
-      <SpeechBubble agentKey={agent.key} sim={sim} y={2.35 * baseScale} />
+      {/* Cancel root yaw so world-space object deltas land under the station, not spun. */}
+      <group rotation={[0, -sim.yaw, 0]}>
+        <EngagementRings
+          active={engaged}
+          objectX={objectDx}
+          objectZ={objectDz}
+          color={agent.color || BRAND}
+        />
+      </group>
+      {/* Mount overlays only when needed — avoids per-agent useFrame when hidden. */}
+      {alwaysShowLabels || selected || hovered || LOUD_LABEL_STATES.has(agent.state) ? (
+        <AgentLabel
+          agent={agent}
+          sim={sim}
+          selected={selected}
+          hovered={hovered}
+          alwaysShow={alwaysShowLabels}
+          y={2.0 * baseScale + 0.04}
+        />
+      ) : null}
+      {showSpeechBubbles && hasSpeech ? <SpeechBubble agentKey={agent.key} y={2.55 * baseScale} /> : null}
+      {/* WoW party-leader crown — Founder & CEO only (Matthew's office avatar). */}
+      {hasCrown ? <LeaderCrown y={1.58 * baseScale} /> : null}
+      {/* Whisper unread badge — small disc/glyph, not a crown; offset when crown is present. */}
+      {whisperUnread ? (
+        <WhisperBadge y={1.72 * baseScale} x={hasCrown ? 0.28 : 0.18} active />
+      ) : null}
     </group>
   );
 });

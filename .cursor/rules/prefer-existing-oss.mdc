@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Prefer existing open source
 
-Before building any new feature or component from scratch in doodat-agent-office-3d:
+Before building any new feature or component from scratch in dodat-agent-office-3d:
 
 1. **Search** GitHub and related sources for repos that already solve the same problem (libraries, harnesses, agent frameworks, UI kits, protocols).
 2. **Evaluate** the best matches for fit, license, maintenance, and size.

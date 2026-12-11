@@ -4,24 +4,28 @@
  *
  * Path:
  *   - Active workspace root when locked (repo mode)
- *   - Else `<repo>/logs/company-channel.jsonl`
+ *   - Else active office realm logs dir (`~/.agent-office-3d/realms/<id>/logs`)
+ *   - Else `<repo>/logs/company-channel.jsonl` (legacy fallback)
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolveRepoRoot } from '../core/repo-root.ts';
 import type { OfficeChatMessage } from './office-chat.ts';
+import { getActiveRealmLogsDir } from './office-realm.ts';
 
 export const CHANNEL_LOG_FILENAME = 'company-channel.jsonl';
 
-/** Repo root of doodat-agent-office-3d (server/local-agent → ../..). */
+/** Repo root of dodat-agent-office-3d (bundle-stable via `resolveRepoRoot`). */
 export function defaultRepoRoot(): string {
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  return resolveRepoRoot();
 }
 
 /** Directory that holds the JSONL file. */
 export function resolveChannelLogDir(workspaceRoot: string | null, repoRoot = defaultRepoRoot()): string {
   const ws = workspaceRoot?.trim();
   if (ws) return path.resolve(ws);
+  const realmLogs = getActiveRealmLogsDir();
+  if (realmLogs) return realmLogs;
   return path.join(path.resolve(repoRoot), 'logs');
 }
 

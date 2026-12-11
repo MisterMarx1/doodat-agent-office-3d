@@ -119,55 +119,8 @@ export function Steam() {
   );
 }
 
-/* ----------------------------------- Door ---------------------------------- */
-
-export function Door() {
-  const { crowd } = useScene();
-  const leaf = useRef<THREE.Group>(null);
-  const angle = useRef(0);
-  const doorFrom = DOOR.z - DOOR.width / 2;
-
-  useFrame((_, delta) => {
-    let near = false;
-    const list = crowd.list();
-    for (let i = 0; i < list.length; i++) {
-      const s = list[i];
-      if (s.phase === 'entering' || s.phase === 'exiting') {
-        if (s.phase === 'entering' && s.spawnDelay > 0.4) continue;
-        near = true;
-        break;
-      }
-      const dx = s.x - DOOR.spawn.x;
-      const dz = s.z - DOOR.spawn.z;
-      if (dx * dx + dz * dz < 1.2 * 1.2 && s.phase === 'walking') {
-        near = true;
-        break;
-      }
-    }
-    const target = near ? 1.25 : 0;
-    angle.current = animationsOn() ? damp(angle.current, target, 6, Math.min(delta, 0.1)) : 0;
-    if (leaf.current) leaf.current.rotation.y = angle.current;
-  });
-
-  const w = DOOR.width - 0.04;
-  const h = DOOR.height - 0.02;
-  return (
-    <group ref={leaf} position={[LEFT_WALL.x - 0.05, 0, doorFrom + 0.02]}>
-      <mesh position={[0, h / 2, w / 2]} castShadow receiveShadow>
-        <boxGeometry args={[0.05, h, w]} />
-        <meshStandardMaterial color={PALETTE.walnut} roughness={0.6} />
-      </mesh>
-      <mesh position={[0.03, h / 2, w / 2]}>
-        <boxGeometry args={[0.012, h - 0.3, w - 0.3]} />
-        <meshStandardMaterial color={PALETTE.walnutDark} roughness={0.7} />
-      </mesh>
-      <mesh position={[0.06, 1.0, w - 0.12]}>
-        <sphereGeometry args={[0.035, 12, 10]} />
-        <meshStandardMaterial color={PALETTE.chrome} roughness={0.25} metalness={0.8} />
-      </mesh>
-    </group>
-  );
-}
+/* Door → Elevator (see Elevator.tsx). Kept import path stable for mid-flight. */
+export { Door, Elevator } from './Elevator.tsx';
 
 /* ------------------------------ Ping-pong ball ----------------------------- */
 
@@ -188,11 +141,8 @@ export function PingPongBall() {
   useFrame(() => {
     const m = ball.current;
     if (!m) return;
-    const a = crowd.reservedBy(`poi:${PING_PONG_POIS[0]}`);
-    const b = crowd.reservedBy(`poi:${PING_PONG_POIS[1]}`);
-    const sa = a ? crowd.get(a) : undefined;
-    const sb = b ? crowd.get(b) : undefined;
-    const playing = !!sa && !!sb && sa.settled && sb.settled && sa.activity === 'play' && sb.activity === 'play' && animationsOn();
+    // Same duo gate as Character swings — ball vanishes the frame either player drops.
+    const playing = crowd.pingPongRallyLive() && animationsOn();
     m.visible = playing;
     if (!playing) return;
     const ph = pingPongPhase(crowd.time);

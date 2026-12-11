@@ -16,14 +16,15 @@ import { useOfficeStore, type CameraCommandType } from '../../state/store.ts';
 import { useReducedMotion, useScene } from '../runtime.ts';
 import { clamp, damp } from '../util/random.ts';
 
-/** Orbit target of the default framing (app: nudged back-left so the cropped tips are balanced). */
-const DEFAULT_TARGET = new THREE.Vector3(-0.6, 0.5, -0.7);
-const PREVIEW_TARGET = new THREE.Vector3(0.4, 0.5, -0.4);
+/** Orbit target of the default framing — nudged toward expanded +X uplift wing. */
+const DEFAULT_TARGET = new THREE.Vector3(1.2, 0.5, -1.0);
+const PREVIEW_TARGET = new THREE.Vector3(1.0, 0.5, -0.6);
 /** A slightly lower elevation than true isometric: the wide office fits 16:9 better and characters read taller. */
 const DEFAULT_POLAR = THREE.MathUtils.degToRad(90 - 31);
 const DEFAULT_AZIMUTH = Math.PI / 4;
 const RADIUS = 48;
-const PAN_BOUNDS = { minX: -11.5, maxX: 11.5, minZ: -8, maxZ: 8 };
+/** Pan limits match expanded FLOOR (maxX 18). */
+const PAN_BOUNDS = { minX: -11.5, maxX: 16.5, minZ: -8, maxZ: 8 };
 const MIN_POLAR = THREE.MathUtils.degToRad(18);
 const MAX_POLAR = THREE.MathUtils.degToRad(72);
 
@@ -36,8 +37,9 @@ const MAX_POLAR = THREE.MathUtils.degToRad(72);
  *  - preview (landing): full fit with a margin.
  */
 function fitZoom(w: number, h: number, preview: boolean): number {
-  const kw = preview ? 31 : w < h ? 32.5 : 30;
-  const kh = preview ? 19.5 : 18.4;
+  // Wider kw after FLOOR maxX expansion (Uplift wing) so the diorama isn't a dark empty frame.
+  const kw = preview ? 36 : w < h ? 38 : 36;
+  const kh = preview ? 20 : 19;
   return Math.max(4, Math.min(w / kw, h / kh));
 }
 

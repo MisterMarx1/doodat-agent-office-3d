@@ -131,6 +131,25 @@ export const DELEGATE_TASK_DEF = {
   },
 } as const;
 
+/** Dodat-mode only: probe the live site (HTML/status/vitals). */
+export const PROBE_DODAT_DEF = {
+  type: 'function',
+  function: {
+    name: 'probe_dodat',
+    description:
+      'Probe the live dodat.ai site (or a https URL on that property): status, title, HTML sample, vitals (scripts/images), and console-like hints. Use in dodat mode instead of inventing page content.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: {
+          type: 'string',
+          description: 'Optional https URL (defaults to https://dodat.ai)',
+        },
+      },
+    },
+  },
+} as const;
+
 /** Full tool list for top-level pool agents (includes delegation). */
 export const TOOL_DEFS = [...WORKSPACE_TOOL_DEFS, DELEGATE_TASK_DEF] as const;
 
@@ -139,12 +158,40 @@ export function toolDefsForDepth(depth: number): readonly (typeof WORKSPACE_TOOL
   return depth > 0 ? WORKSPACE_TOOL_DEFS : TOOL_DEFS;
 }
 
-function safeResolve(workspaceRoot: string, rel: string): string {
+/**
+ * Tools for a loop given depth + work mode.
+ * In dodat mode, agents get `probe_dodat` so they can actually load live vitals.
+ */
+export function toolDefsForLoop(
+  depth: number,
+  workMode: 'repo' | 'dodat' = 'repo',
+): readonly Record<string, unknown>[] {
+  const base = [...toolDefsForDepth(depth)] as Record<string, unknown>[];
+  if (workMode === 'dodat') base.push(PROBE_DODAT_DEF as unknown as Record<string, unknown>);
+  return base;
+}
+
+/** Resolve a workspace-relative path; rejects `..`, absolute, secrets, and anything outside root. */
+export function safeResolve(workspaceRoot: string, rel: string): string {
   const root = path.resolve(workspaceRoot);
-  const cleaned = String(rel || '.').replace(/\\/g, '/').replace(/^\/+/, '');
-  if (cleaned.includes('..')) throw new Error('path escape rejected');
+  const cleaned = String(rel ?? '.').replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!cleaned || cleaned.includes('\0')) throw new Error('path escape rejected');
+  if (cleaned.split('/').includes('..')) throw new Error('path escape rejected');
+  if (/^[a-zA-Z]:/.test(cleaned) || cleaned.startsWith('//')) throw new Error('path escape rejected');
   const full = path.resolve(root, cleaned);
-  if (full !== root && !full.startsWith(root + path.sep)) throw new Error('path escape rejected');
+  const relToRoot = path.relative(root, full);
+  if (relToRoot.startsWith('..') || path.isAbsolute(relToRoot)) throw new Error('path escape rejected');
+  // Lazy import avoided — keep tools free of circular deps by inline basename check.
+  const base = full.replace(/\\/g, '/').split('/').pop()?.toLowerCase() ?? '';
+  if (
+    base === '.env' ||
+    base.startsWith('.env.') ||
+    base === 'config.json' ||
+    base.endsWith('.pem') ||
+    base.endsWith('.key')
+  ) {
+    throw new Error('secret path denied');
+  }
   return full;
 }
 
@@ -161,10 +208,16 @@ export async function ensureWorkspace(workspaceRoot: string): Promise<void> {
     );
   }
   await ensureTaskBoard(workspaceRoot);
-  // Regenerate dynamic job descriptions from live pool + tools (no hand-written personas).
+  // Regenerate dynamic job descriptions + conflict charter from live pool + tools.
   try {
     const { writeAllJobDescriptions } = await import('./job-description.ts');
     await writeAllJobDescriptions(workspaceRoot);
+  } catch {
+    /* non-fatal */
+  }
+  try {
+    const { writeConflictCharter } = await import('./conflict-charter.ts');
+    await writeConflictCharter(workspaceRoot);
   } catch {
     /* non-fatal */
   }
@@ -200,9 +253,12 @@ export async function readDesignMd(workspaceRoot: string): Promise<string> {
 
 function runNodeCheck(file: string): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
+    // Hard-locked: only `node --check <file>` — never a shell, never argv from the model.
     const child = spawn(process.execPath, ['--check', file], {
       windowsHide: true,
+      shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: {}, // no inherited secrets for the syntax-check child
     });
     let out = '';
     child.stdout?.on('data', (d) => {
@@ -251,8 +307,11 @@ export async function runTool(
   try {
     if (name === 'list_dir') {
       const dir = safeResolve(workspaceRoot, String(args.path ?? '.'));
+      const { isDeniedAgentBasename } = await import('../core/egress.ts');
       const entries = await fs.readdir(dir, { withFileTypes: true });
-      const lines = entries.map((e) => `${e.isDirectory() ? 'dir' : 'file'}\t${e.name}`);
+      const lines = entries
+        .filter((e) => !isDeniedAgentBasename(e.name))
+        .map((e) => `${e.isDirectory() ? 'dir' : 'file'}\t${e.name}`);
       return { ok: true, result: lines.length ? lines.join('\n') : '(empty)' };
     }
     if (name === 'read_file') {
@@ -322,6 +381,19 @@ export async function runTool(
     if (name === 'finish_task') {
       const summary = String(args.summary ?? 'done').slice(0, 500);
       return { ok: true, result: summary, done: true, summary };
+    }
+    if (name === 'probe_dodat') {
+      const { formatDodatProbe, probeDodatSite } = await import('./browse-dodat.ts');
+      const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+      const result = await probeDodatSite(rawUrl || undefined);
+      // Feed last probe into Watch Officer metrics sink when present.
+      try {
+        const { recordDodatProbe } = await import('./office-health-store.ts');
+        recordDodatProbe(result);
+      } catch {
+        /* optional */
+      }
+      return { ok: result.ok, result: formatDodatProbe(result) };
     }
     return { ok: false, result: `unknown tool: ${name}` };
   } catch (err) {

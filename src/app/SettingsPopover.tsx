@@ -3,6 +3,7 @@ import { useT } from '../i18n/index.ts';
 import { DEFAULT_SETTINGS, useOfficeStore, type Locale, type Quality } from '../state/store.ts';
 import { useRestoreFocus } from './hooks.ts';
 import { IconClose } from './icons.tsx';
+import { OfficeRealmControls } from './OfficeRealmControls.tsx';
 import { Kbd, Segmented, Switch } from './ui.tsx';
 
 const SHORTCUTS: [string, string][] = [
@@ -107,6 +108,18 @@ export function SettingsPopover({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className={row}>
+          <label htmlFor="set-bubbles" className={label}>
+            {t('app.settings.speechBubbles')}
+          </label>
+          <Switch
+            id="set-bubbles"
+            label={t('app.settings.speechBubbles')}
+            checked={settings.showSpeechBubbles}
+            onChange={(showSpeechBubbles) => update({ showSpeechBubbles })}
+          />
+        </div>
+
+        <div className={row}>
           <label htmlFor="set-rotate" className={label}>
             {t('app.settings.autoRotate')}
           </label>
@@ -126,6 +139,8 @@ export function SettingsPopover({ onClose }: { onClose: () => void }) {
             ]}
           />
         </div>
+
+        <OfficeRealmControls />
 
         <div className="py-2">
           <p className="mb-2 font-mono text-[10px] tracking-wide text-ink-400 uppercase">{t('app.shortcuts.title')}</p>
@@ -148,6 +163,7 @@ export function SettingsPopover({ onClose }: { onClose: () => void }) {
                 animations: DEFAULT_SETTINGS.animations,
                 animationSpeed: DEFAULT_SETTINGS.animationSpeed,
                 showLabels: DEFAULT_SETTINGS.showLabels,
+                showSpeechBubbles: DEFAULT_SETTINGS.showSpeechBubbles,
                 autoRotate: DEFAULT_SETTINGS.autoRotate,
               })
             }

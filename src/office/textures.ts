@@ -450,23 +450,64 @@ export function glyphTexture(glyph: string): THREE.CanvasTexture {
 
 /* ------------------------------- Wall decor ------------------------------- */
 
-/** Chalkboard wall header (green phrase + white phrase). */
+/** Default / repo-mode chalkboard: Matt's Mission Control (green + white). */
 export const BOARD_HEADER_GREEN = "Matt's Mission";
 export const BOARD_HEADER_WHITE = ' Control';
-/** Full header label — never the workspace name. */
+/** Full Mission Control label. */
 export const BOARD_HEADER = `${BOARD_HEADER_GREEN}${BOARD_HEADER_WHITE}`;
-/** Muted placeholder when no folder is locked (repo mode chalkboard). */
+/** Dodat-mode chalkboard brand (line 1 white word after online →). */
+export const BOARD_DODAT_BRAND = 'dodat';
+export const BOARD_DODAT_SUBTITLE = 'dodat.ai';
+/** Muted placeholder when no folder is locked (default / repo mode, no path). */
 export const BOARD_NO_WORKSPACE = 'no workspace';
 
+export type BoardWorkMode = 'repo' | 'dodat';
+export type BoardLabelKind = 'default' | 'dodat' | 'repo';
+
+export interface BoardLabels {
+  kind: BoardLabelKind;
+  /** Primary line shown on the chalkboard. */
+  line1: string;
+  /** Secondary muted line. */
+  line2: string;
+}
+
 /**
- * "Matt's Mission Control" logo panel: fixed green+white header on its own line;
- * muted gray line below shows the active local workspace repo name (or placeholder).
- * Doodat-mode LED TV is separate (`WallDecor` / `DoodatLedTv`) and unaffected here.
+ * Three chalkboard states (runtime workMode already reflects boot preference):
+ *  1. true default / bootPreference `default` / workMode repo, no path
+ *     → Matt's Mission Control / no workspace
+ *  2. stored bootPreference `dodat` / workMode dodat, no path
+ *     → online → dodat / dodat.ai
+ *  3. local repo connected (workspace path set)
+ *     → Matt's Mission Control / <basename>
+ *
+ * True default must not invent a dodat preference — only an explicit stored
+ * choice (or live CoS flip to dodat mode) yields state 2.
  */
-export function logoTexture(workspacePath?: string | null): THREE.CanvasTexture {
-  const subtitle = formatLogoSubtitle(workspacePath);
+export function resolveBoardLabels(
+  workMode: BoardWorkMode | null | undefined,
+  workspacePath?: string | null,
+): BoardLabels {
+  const ws = workspacePath?.trim() || null;
+  if (ws) {
+    return { kind: 'repo', line1: BOARD_HEADER, line2: formatLogoSubtitle(ws) };
+  }
+  if (workMode === 'dodat') {
+    return { kind: 'dodat', line1: `online → ${BOARD_DODAT_BRAND}`, line2: BOARD_DODAT_SUBTITLE };
+  }
+  return { kind: 'default', line1: BOARD_HEADER, line2: BOARD_NO_WORKSPACE };
+}
+
+/**
+ * Dynamic chalkboard: Mission Control, Dodat brand, or repo basename subtitle.
+ */
+export function logoTexture(
+  workspacePath?: string | null,
+  workMode: BoardWorkMode | null | undefined = 'repo',
+): THREE.CanvasTexture {
+  const labels = resolveBoardLabels(workMode, workspacePath);
   return canvasTexture(
-    `logo:${subtitle}`,
+    `logo:${labels.kind}:${labels.line1}:${labels.line2}`,
     1280,
     392,
     (ctx, w, h) => {
@@ -477,27 +518,72 @@ export function logoTexture(workspacePath?: string | null): THREE.CanvasTexture 
       ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(119,221,119,0.35)';
       ctx.stroke();
-      // Line 1 — Matt's Mission Control (never the workspace name)
+      const y1 = h / 2 - 34;
       ctx.textBaseline = 'middle';
-      ctx.font = `700 96px ${MONO}`;
-      ctx.fillStyle = BRAND;
-      ctx.fillText('>', 48, h / 2 - 34);
-      ctx.font = `700 72px ${SANS}`;
-      ctx.fillStyle = BRAND;
-      ctx.fillText(BOARD_HEADER_GREEN, 140, h / 2 - 34);
-      const tw = ctx.measureText(BOARD_HEADER_GREEN).width;
-      ctx.fillStyle = '#e7eae7';
-      ctx.fillText(BOARD_HEADER_WHITE, 140 + tw, h / 2 - 34);
-      // Line 2 — workspace repo name / path (muted)
+
+      if (labels.kind === 'dodat') {
+        // online → dodat + brand mark
+        ctx.font = `700 72px ${SANS}`;
+        ctx.fillStyle = BRAND;
+        ctx.fillText('online', 64, y1);
+        let x = 64 + ctx.measureText('online').width + 18;
+        ctx.font = `700 64px ${MONO}`;
+        ctx.fillText('→', x, y1);
+        x += ctx.measureText('→').width + 18;
+        ctx.font = `700 72px ${SANS}`;
+        ctx.fillStyle = '#e7eae7';
+        ctx.fillText(BOARD_DODAT_BRAND, x, y1);
+        x += ctx.measureText(BOARD_DODAT_BRAND).width + 28;
+        drawDodatMark(ctx, x + 36, y1, 72);
+      } else {
+        // Matt's Mission Control
+        ctx.font = `700 96px ${MONO}`;
+        ctx.fillStyle = BRAND;
+        ctx.fillText(BOARD_HEADER_GREEN, 140, y1);
+        const tw = ctx.measureText(BOARD_HEADER_GREEN).width;
+        ctx.fillStyle = '#e7eae7';
+        ctx.fillText(BOARD_HEADER_WHITE, 140 + tw, y1);
+      }
+
       ctx.font = `500 36px ${MONO}`;
       ctx.fillStyle = '#9aa29a';
-      ctx.fillText(fitLogoLine(ctx, subtitle, w - 220), 184, h / 2 + 82);
-      // blinking-cursor block (static)
+      ctx.fillText(fitLogoLine(ctx, labels.line2, w - 220), 184, h / 2 + 82);
       ctx.fillStyle = BRAND;
       ctx.fillRect(w - 140, h / 2 + 64, 42, 40);
     },
     { text: true },
   );
+}
+
+/**
+ * DODAT Fibonacci BrandMark (HOME spiral) on the chalkboard.
+ * Canvas textures are static — TopBar `LogoMark` carries the spin animation.
+ * Geometry: dodatdotai `geometry.ts` HOME / STEP_A / STEP_Q.
+ */
+function drawDodatMark(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number) {
+  // HOME chain in viewBox 0..220, scaled into `size`.
+  // Exact HOME from dodatdotai geometry.ts (STEP_A / STEP_Q)
+  const nodes: Array<{ x: number; y: number; r: number }> = [
+    { x: 110, y: 110, r: 100 },
+    { x: 110, y: 73.6, r: 63.6 },
+    { x: 137.28, y: 73.6, r: 36.32 },
+    { x: 137.86, y: 90.19, r: 19.72 },
+    { x: 126.57, y: 90.98, r: 8.4 },
+  ];
+  const s = size / 220;
+  ctx.save();
+  ctx.translate(cx - 110 * s, cy - 110 * s);
+  ctx.scale(s, s);
+  ctx.strokeStyle = BRAND;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  nodes.forEach((n, i) => {
+    ctx.lineWidth = i === 0 ? 10 : 8;
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+  ctx.restore();
 }
 
 /**

@@ -34,7 +34,7 @@ export interface DelegateArgs {
   specialty?: string;
 }
 
-const SPECIALTY_LABEL: Record<AgentSpecialty, string> = {
+const SPECIALTY_LABEL: Partial<Record<AgentSpecialty, string>> = {
   coder: 'Coder helper',
   watcher: 'Watcher helper',
   reviewer: 'Reviewer helper',

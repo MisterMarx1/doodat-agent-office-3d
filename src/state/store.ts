@@ -6,6 +6,17 @@
  */
 import { create } from 'zustand';
 import type { ActivityEntry, AgentSnapshot, OfficeSnapshot, ProviderId } from '../../shared/protocol.ts';
+import { diffQuantizeAgentPositions } from './agentPositions.ts';
+import type { SessionWhisper } from './whispers.ts';
+export type { SessionWhisper } from './whispers.ts';
+export {
+  agentKeyFromPoolId,
+  hasUnreadWhispers,
+  poolIdsForAgentKey,
+  unreadWhisperKeys,
+  whisperInvolvesAgent,
+  whispersForAgent,
+} from './whispers.ts';
 
 export type DataMode = 'live' | 'demo';
 export type ConnectionStatus = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'offline';
@@ -29,7 +40,17 @@ export interface Settings {
   animations: boolean;
   /** Global animation speed multiplier (0.5 .. 2). */
   animationSpeed: number;
+  /**
+   * Always show name labels above characters.
+   * When false (default), labels only fade in on hover/select (or loud states).
+   * Independent of speech bubbles.
+   */
   showLabels: boolean;
+  /**
+   * Show 3D speech bubbles above speaking characters.
+   * Independent of name labels — default on.
+   */
+  showSpeechBubbles: boolean;
   autoRotate: boolean;
   locale: Locale;
   sidebarOpen: boolean;
@@ -69,6 +90,8 @@ export interface SpeechBubble {
   emote?: string;
   /** Relay attribution (e.g. "Grok Build") when author did not type directly. */
   viaLabel?: string;
+  /** Self-aside (talking to themselves while using an object). */
+  aside?: boolean;
   until: number;
 }
 
@@ -82,12 +105,56 @@ export interface OfficeStore {
   filters: Filters;
   settings: Settings;
   cameraCommand: CameraCommand | null;
-  /** Locked agent sandbox path (null = none / doodat mode). Drives chalkboard subtitle. */
+  /** Locked agent sandbox path (null = none / dodat mode). Drives chalkboard subtitle. */
   workspacePath: string | null;
-  /** `doodat` = live LED TV; `repo` = chalkboard. */
-  workMode: 'repo' | 'doodat';
+  /** `dodat` = live LED TV; `repo` = chalkboard. */
+  workMode: 'repo' | 'dodat';
   /** Ephemeral 3D speech bubbles keyed by agent.key. */
   speechByKey: Record<string, SpeechBubble>;
+  /**
+   * Hot-standby Chief of Staff closet state (primary + 3 numbered-cap standbys).
+   * teleportT: 0 = asleep in closet, 1 = at primary desk.
+   */
+  cosStandby: {
+    phase: 'steady' | 'failing' | 'promoting' | 'active_standby' | 'recovering';
+    activeId: string;
+    teleportT: Record<string, number>;
+    /**
+     * Closet + failover mode. `protected` = runProtected wraps CoS triage;
+     * `visual` = seat teleport / phase only (legacy).
+     */
+    mode?: 'visual' | 'protected' | 'failover';
+  } | null;
+  /** Unified CoS pending board (ethics rulings + watch alerts). */
+  cosPendingOpen: boolean;
+
+  /** Matthew's player ghost (translucent click-to-walk). */
+  ghost: { x: number; z: number; yaw: number; moving: boolean };
+  /** Current walk target (null when idle). */
+  ghostTarget: { x: number; z: number } | null;
+  /** Remaining ghost path waypoints (world xz) for 3D + mini-map dashed route. */
+  ghostPath: Array<{ x: number; z: number }>;
+  /** RuneScape-style click spark (world xz + timestamp). */
+  ghostClickSpark: { x: number; z: number; at: number } | null;
+  /** Live agent world positions + station for mini-map / presence sync. */
+  agentPositions: Record<
+    string,
+    { x: number; z: number; name: string; activity?: string; stationId?: string | null; place?: string | null }
+  >;
+  /** WoW mini-map: lock north-up vs rotate with camera. */
+  minimapNorthLock: boolean;
+  /** Pending ghost-sighting reactions for banter / speech (agentKey → until). */
+  ghostSightings: Array<{ agentKey: string; agentName: string; at: number }>;
+  /** Uplift room session (Watch Officer critical gathering). */
+  upliftRoom: { active: boolean } | null;
+
+  /**
+   * Session whisper log (from GET /api/local-agent/whispers).
+   * Drives 3D head badges + the right-side agent whisper panel.
+   */
+  whispers: SessionWhisper[];
+  /** Epoch ms when Matthew last opened the whisper panel for that agent key. */
+  whisperSeenAtByKey: Record<string, number>;
 
   // data source actions
   setConnection: (patch: Partial<ConnectionInfo>) => void;
@@ -97,8 +164,25 @@ export interface OfficeStore {
   pushActivity: (entry: ActivityEntry) => void;
   clearAll: () => void;
   setWorkspacePath: (path: string | null) => void;
-  setWorkMode: (mode: 'repo' | 'doodat') => void;
+  setWorkMode: (mode: 'repo' | 'dodat') => void;
   pushSpeech: (agentKey: string, bubble: Omit<SpeechBubble, 'until'> & { ttlMs?: number }) => void;
+  /** Drop expired speech bubbles (`until < now`). */
+  pruneSpeech: (now?: number) => void;
+  setCosStandby: (patch: Partial<NonNullable<OfficeStore['cosStandby']>> | null) => void;
+  setCosPendingOpen: (open: boolean) => void;
+  setGhost: (pose: Partial<OfficeStore['ghost']>) => void;
+  setGhostTarget: (target: { x: number; z: number } | null) => void;
+  setGhostPath: (points: Array<{ x: number; z: number }>) => void;
+  setGhostClickSpark: (spark: { x: number; z: number; at: number } | null) => void;
+  setAgentPositions: (
+    positions: Record<
+      string,
+      { x: number; z: number; name: string; activity?: string; stationId?: string | null; place?: string | null }
+    >,
+  ) => void;
+  setMinimapNorthLock: (locked: boolean) => void;
+  noteGhostNearAgent: (agentKey: string, agentName: string) => void;
+  consumeGhostSightings: () => OfficeStore['ghostSightings'];
 
   // UI actions
   select: (key: string | null) => void;
@@ -109,6 +193,10 @@ export interface OfficeStore {
   camera: (type: CameraCommandType) => void;
   /** Frame an agent once with the camera (no follow). */
   focus: (key: string) => void;
+  /** Replace the session whisper list (poll / bridge). */
+  setWhispers: (whispers: SessionWhisper[]) => void;
+  /** Clear unread badge for an agent when their whisper panel is opened. */
+  markWhispersSeen: (agentKey: string) => void;
 }
 
 const MAX_ACTIVITY = 300;
@@ -136,10 +224,13 @@ export const DEFAULT_SETTINGS: Settings = {
   quality: 'high',
   animations: true,
   animationSpeed: 1,
-  showLabels: true,
+  /** When true, name labels always show; when false (default), labels fade in on hover/select. */
+  showLabels: false,
+  showSpeechBubbles: true,
   autoRotate: false,
   locale: 'en',
-  sidebarOpen: true,
+  /** Start collapsed so the canvas owns the first viewport. */
+  sidebarOpen: false,
 };
 
 function loadSettings(): Settings {
@@ -167,6 +258,7 @@ export function sanitizeSettings(raw: unknown, base: Settings): Settings {
     animations: bool(r.animations, base.animations),
     animationSpeed: speed,
     showLabels: bool(r.showLabels, base.showLabels),
+    showSpeechBubbles: bool(r.showSpeechBubbles, base.showSpeechBubbles),
     autoRotate: bool(r.autoRotate, base.autoRotate),
     locale: LOCALES.includes(r.locale as Locale) ? (r.locale as Locale) : base.locale,
     sidebarOpen: bool(r.sidebarOpen, base.sidebarOpen),
@@ -194,6 +286,24 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
   workspacePath: null,
   workMode: 'repo',
   speechByKey: {},
+  cosStandby: {
+    phase: 'steady',
+    activeId: 'pool-cos',
+    teleportT: { 'cos-standby-0': 0, 'cos-standby-1': 0, 'cos-standby-2': 0 },
+    mode: 'protected',
+  },
+  cosPendingOpen: false,
+  // Door spawn — walkable vestibule (not inside desks).
+  ghost: { x: -12.0, z: -1.6, yaw: Math.PI / 2, moving: false },
+  ghostTarget: null,
+  ghostPath: [],
+  ghostClickSpark: null,
+  agentPositions: {},
+  minimapNorthLock: true,
+  ghostSightings: [],
+  upliftRoom: { active: false },
+  whispers: [],
+  whisperSeenAtByKey: {},
 
   setConnection: (patch) => set((s) => ({ connection: { ...s.connection, ...patch } })),
 
@@ -243,6 +353,8 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
       hoveredKey: null,
       filters: { project: null, session: null },
       speechByKey: {},
+      whispers: [],
+      whisperSeenAtByKey: {},
     }),
 
   setWorkspacePath: (path) =>
@@ -252,12 +364,75 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
     }),
   setWorkMode: (mode) => set((s) => (s.workMode === mode ? s : { workMode: mode })),
 
+  setCosStandby: (patch) =>
+    set((s) => {
+      if (patch === null) return { cosStandby: null };
+      const base = s.cosStandby ?? {
+        phase: 'steady' as const,
+        activeId: 'pool-cos',
+        teleportT: {},
+        mode: 'protected' as const,
+      };
+      return {
+        cosStandby: {
+          ...base,
+          ...patch,
+          teleportT: { ...base.teleportT, ...(patch.teleportT ?? {}) },
+          mode: patch.mode ?? base.mode ?? 'protected',
+        },
+      };
+    }),
+  setCosPendingOpen: (open) => set((s) => (s.cosPendingOpen === open ? s : { cosPendingOpen: open })),
+
+  setGhost: (pose) =>
+    set((s) => {
+      const next = { ...s.ghost, ...pose };
+      if (
+        next.x === s.ghost.x &&
+        next.z === s.ghost.z &&
+        next.yaw === s.ghost.yaw &&
+        next.moving === s.ghost.moving
+      ) {
+        return s;
+      }
+      return { ghost: next };
+    }),
+  setGhostTarget: (target) => set({ ghostTarget: target }),
+  setGhostPath: (points) =>
+    set((s) => {
+      if (s.ghostPath.length === points.length && s.ghostPath.every((p, i) => p.x === points[i]!.x && p.z === points[i]!.z)) {
+        return s;
+      }
+      return { ghostPath: points };
+    }),
+  setGhostClickSpark: (spark) => set({ ghostClickSpark: spark }),
+  setAgentPositions: (positions) =>
+    set((s) => {
+      const next = diffQuantizeAgentPositions(s.agentPositions, positions);
+      if (next === s.agentPositions) return s;
+      return { agentPositions: next };
+    }),
+  setMinimapNorthLock: (locked) => set({ minimapNorthLock: locked }),
+  noteGhostNearAgent: (agentKey, agentName) =>
+    set((s) => {
+      if (s.ghostSightings.some((g) => g.agentKey === agentKey && Date.now() - g.at < 10_000)) return s;
+      return {
+        ghostSightings: [...s.ghostSightings.slice(-20), { agentKey, agentName, at: Date.now() }],
+      };
+    }),
+  consumeGhostSightings: () => {
+    const list = get().ghostSightings;
+    if (list.length) set({ ghostSightings: [] });
+    return list;
+  },
+
   pushSpeech: (agentKey, bubble) =>
     set((s) => {
       const text = bubble.text.slice(0, 160);
       const until = Date.now() + (bubble.ttlMs ?? 8_000);
       const emote = bubble.emote;
       const viaLabel = bubble.viaLabel;
+      const aside = bubble.aside === true;
       const prev = s.speechByKey[agentKey];
       if (
         prev &&
@@ -266,6 +441,7 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
         prev.color === bubble.color &&
         prev.emote === emote &&
         prev.viaLabel === viaLabel &&
+        Boolean(prev.aside) === aside &&
         prev.until >= until - 500
       ) {
         return s;
@@ -273,9 +449,31 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
       return {
         speechByKey: {
           ...s.speechByKey,
-          [agentKey]: { face: bubble.face, text, color: bubble.color, emote, viaLabel, until },
+          [agentKey]: {
+            face: bubble.face,
+            text,
+            color: bubble.color,
+            emote,
+            viaLabel,
+            ...(aside ? { aside: true as const } : {}),
+            until,
+          },
         },
       };
+    }),
+
+  pruneSpeech: (now = Date.now()) =>
+    set((s) => {
+      const keys = Object.keys(s.speechByKey);
+      if (keys.length === 0) return s;
+      let changed = false;
+      const next: Record<string, SpeechBubble> = {};
+      for (const k of keys) {
+        const b = s.speechByKey[k]!;
+        if (b.until >= now) next[k] = b;
+        else changed = true;
+      }
+      return changed ? { speechByKey: next } : s;
     }),
 
   select: (key) => set({ selectedKey: key }),
@@ -290,6 +488,22 @@ export const useOfficeStore = create<OfficeStore>()((set, get) => ({
     }),
   camera: (type) => set((s) => ({ cameraCommand: { type, nonce: (s.cameraCommand?.nonce ?? 0) + 1 } })),
   focus: (key) => set((s) => ({ cameraCommand: { type: 'focus', key, nonce: (s.cameraCommand?.nonce ?? 0) + 1 } })),
+  setWhispers: (whispers) =>
+    set((s) => {
+      if (
+        s.whispers.length === whispers.length &&
+        s.whispers.every((w, i) => w.id === whispers[i]?.id && w.ts === whispers[i]?.ts)
+      ) {
+        return s;
+      }
+      return { whispers };
+    }),
+  markWhispersSeen: (agentKey) =>
+    set((s) => {
+      const now = Date.now();
+      if ((s.whisperSeenAtByKey[agentKey] ?? 0) >= now - 250) return s;
+      return { whisperSeenAtByKey: { ...s.whisperSeenAtByKey, [agentKey]: now } };
+    }),
 }));
 
 /** True when an agent passes the current project/session filters. */

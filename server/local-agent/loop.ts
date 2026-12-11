@@ -8,9 +8,10 @@ import type { OfficeEngine } from '../../shared/engine.ts';
 import type { NormalizedEvent } from '../../shared/protocol.ts';
 import { readJobDescription } from './job-description.ts';
 import { appendAgentMemory, loadAgentMemory } from './memory.ts';
+import { recordLlmCall } from './llm-metrics.ts';
 import { ollamaInferenceOptions } from './ollama-options.ts';
 import { upsertTaskCard } from './tasks-board.ts';
-import { readDesignMd, runTool, toolDefsForDepth } from './tools.ts';
+import { readDesignMd, runTool, toolDefsForLoop } from './tools.ts';
 import type { WorkMode } from './work-mode.ts';
 
 export interface AgentLoopOptions {
@@ -30,7 +31,7 @@ export interface AgentLoopOptions {
   depth?: number;
   /** Skip session.start (pool already seeded / subagent already started). */
   skipSessionStart?: boolean;
-  /** `doodat` = live site work; `repo` = local sandbox. */
+  /** `dodat` = live site work; `repo` = local sandbox. */
   workMode?: WorkMode;
   onEvent?: (ev: NormalizedEvent) => void;
   /** Progress sink for server logs + task status API / UI. */
@@ -116,7 +117,11 @@ async function chat(
   const started = Date.now();
   progress?.('chat.start', `model=${model} msgs=${messages.length}`);
   try {
-    const res = await fetch(`${baseUrl}/api/chat`, {
+    const { assertEgressUrl } = await import('../core/egress.ts');
+    const chatUrl = `${baseUrl.replace(/\/$/, '')}/api/chat`;
+    const gate = assertEgressUrl(chatUrl, 'ollama');
+    if (!gate.ok) throw new Error(`Ollama egress blocked: ${gate.error}`);
+    const res = await fetch(gate.url.toString(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
@@ -132,16 +137,54 @@ async function chat(
       const text = await res.text().catch(() => '');
       throw new Error(`Ollama chat failed (${res.status}): ${text.slice(0, 200)}`);
     }
-    const data = (await res.json()) as { message?: ChatMessage };
+    const data = (await res.json()) as {
+      message?: ChatMessage;
+      prompt_eval_count?: number;
+      eval_count?: number;
+      eval_duration?: number;
+      total_duration?: number;
+    };
     if (!data.message) throw new Error('Ollama returned no message');
     const ms = Date.now() - started;
     const toolCount = data.message.tool_calls?.length ?? 0;
+    const promptTokens = typeof data.prompt_eval_count === 'number' ? data.prompt_eval_count : undefined;
+    const completionTokens = typeof data.eval_count === 'number' ? data.eval_count : undefined;
+    let tokensPerSec: number | undefined;
+    if (typeof data.eval_duration === 'number' && data.eval_duration > 0 && completionTokens != null) {
+      tokensPerSec = completionTokens / (data.eval_duration / 1e9);
+    } else if (completionTokens != null && ms > 0) {
+      tokensPerSec = (completionTokens / ms) * 1000;
+    }
+    recordLlmCall({
+      ts: Date.now(),
+      model,
+      latencyMs: ms,
+      ok: true,
+      promptTokens,
+      completionTokens,
+      tokensPerSec,
+    });
     progress?.(
       'chat.end',
-      `${ms}ms tools=${toolCount} contentChars=${(data.message.content || '').length}`,
+      `${ms}ms tools=${toolCount} contentChars=${(data.message.content || '').length}` +
+        (tokensPerSec != null ? ` tok/s=${tokensPerSec.toFixed(1)}` : ''),
     );
     return data.message;
   } catch (err) {
+    const ms = Date.now() - started;
+    const msg =
+      err instanceof Error && err.name === 'AbortError'
+        ? `Ollama chat timed out after ${CHAT_TIMEOUT_MS / 1000}s (model=${model})`
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    recordLlmCall({
+      ts: Date.now(),
+      model,
+      latencyMs: ms,
+      ok: false,
+      error: msg.slice(0, 200),
+    });
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error(`Ollama chat timed out after ${CHAT_TIMEOUT_MS / 1000}s (model=${model})`);
     }
@@ -200,7 +243,7 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
   const sessionId = opts.sessionId || `ollama-${Date.now().toString(36)}`;
   const depth = opts.depth ?? 0;
   const maxRounds = opts.maxRounds ?? (depth > 0 ? 5 : 8);
-  const tools = [...toolDefsForDepth(depth)];
+  const tools = [...toolDefsForLoop(depth, opts.workMode ?? 'repo')];
   const push = (ev: NormalizedEvent) => emit(engine, opts.onEvent, ev);
   const progress = (event: string, detail?: string) => opts.onProgress?.(event, detail);
 
@@ -224,16 +267,17 @@ export async function runAgentLoop(engine: OfficeEngine, task: string, opts: Age
       task,
     }).catch(() => {});
   }
-  const doodat = opts.workMode === 'doodat';
+  const dodat = opts.workMode === 'dodat';
   const systemParts = [
-    doodat
-      ? 'You are an office agent working on the live doodat.ai website (doodat mode). Prefer probing the live site; local scratch is only for notes.'
+    dodat
+      ? 'You are an office agent working on the live dodat.ai website (dodat mode). Prefer probing the live site with probe_dodat; local scratch is only for notes. A background role patrol also probes the site on a staggered schedule while idle — your task work can build on those vitals.'
       : 'You are a coding agent working inside a sandboxed workspace.',
     opts.agentName
       ? `Your title is ${opts.agentName}${opts.agentRole ? ` (${opts.agentRole})` : ''}. Follow your JOB.md responsibilities.`
       : '',
     'Always use tools — never only describe the plan. Prefer write_file for creating deliverables.',
     'When finished, call finish_task with a short summary. Do not ask the user questions — act.',
+    'Company-channel speech (if any): ONLY the spoken sentence. Face-only emotes selected by the host — never objects, animals, symbols, or trait/prompt dumps (no warmth/boundary/gossip/secrets/energy lists).',
     'Use update_task_board to move work across TASKS.md lanes (backlog / in-progress / blocked / done).',
     depth === 0
       ? 'You may call delegate_task to hand a sub-task to Coder, Watcher, Reviewer, or a temporary helper when another role is a better fit. Pass a clear task string.'

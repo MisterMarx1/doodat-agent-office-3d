@@ -99,7 +99,7 @@ export function ClaudeCode() {
           <p className="mt-2 text-sm leading-relaxed text-ink-300">{t('landing.claude.uninstall.body')}</p>
           <CodeBlock
             className="mt-4"
-            title="doodat-agent-office-3d"
+            title="dodat-agent-office-3d"
             lines={['npm run hooks:uninstall', '# or remove everything Agent Office 3D installed:', 'npm run uninstall']}
           />
         </Reveal>

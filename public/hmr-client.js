@@ -14,7 +14,7 @@
   function ensureToast() {
     if (toastEl) return toastEl;
     toastEl = document.createElement('div');
-    toastEl.id = 'doodat-hmr-toast';
+    toastEl.id = 'dodat-hmr-toast';
     toastEl.setAttribute('role', 'status');
     toastEl.style.cssText =
       'position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);z-index:99999;' +
@@ -45,7 +45,7 @@
         task: text && 'value' in text ? String(text.value) : '',
         hash: location.hash,
       };
-      sessionStorage.setItem('doodat-hmr-draft', JSON.stringify(draft));
+      sessionStorage.setItem('dodat-hmr-draft', JSON.stringify(draft));
     } catch {
       /* ignore */
     }
@@ -53,9 +53,9 @@
 
   function restoreUiDraft() {
     try {
-      const raw = sessionStorage.getItem('doodat-hmr-draft');
+      const raw = sessionStorage.getItem('dodat-hmr-draft');
       if (!raw) return;
-      sessionStorage.removeItem('doodat-hmr-draft');
+      sessionStorage.removeItem('dodat-hmr-draft');
       const draft = JSON.parse(raw);
       const apply = () => {
         const model = document.querySelector('#task-model');

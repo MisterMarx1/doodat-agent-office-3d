@@ -42,15 +42,16 @@ export function lookFor(key: string): Look {
       height: 1.02,
     };
   }
-  if (key.includes('pool-cos')) {
+  if (key.includes('pool-cos') || key.includes('cos-standby')) {
     return {
       skin: '#f6d3b3',
-      hair: 'bun',
+      // Standbys wear numbered ball caps instead of CoS bun/headset.
+      hair: key.includes('cos-standby') ? 'bald' : 'bun',
       hairColor: '#4a2f20',
       hatColor: '#5f7d64',
       pants: '#3a3f3b',
       shoes: '#1d201e',
-      accessory: 'headset',
+      accessory: key.includes('cos-standby') ? 'none' : 'headset',
       height: 1.0,
     };
   }
@@ -71,6 +72,12 @@ export function lookFor(key: string): Look {
   }
   if (key.includes('pool-chro')) {
     return { skin: '#b07650', hair: 'short', hairColor: '#9ea3a8', hatColor: '#5f7d64', pants: '#3a3f3b', shoes: '#1d201e', accessory: 'headset', height: 0.99 };
+  }
+  if (key.includes('pool-ethics')) {
+    return { skin: '#f6d3b3', hair: 'long', hairColor: '#2b2220', hatColor: '#5f7d64', pants: '#2f3a4a', shoes: '#1d201e', accessory: 'glasses', height: 1.0 };
+  }
+  if (key.includes('pool-sentinel')) {
+    return { skin: '#c58a63', hair: 'cap', hairColor: '#1f1f2e', hatColor: '#3b403c', pants: '#283238', shoes: '#1d201e', accessory: 'headset', height: 1.01 };
   }
   const rng = mulberry32(hashString(key) ^ 0x9e3779b9);
   const pick = <T>(arr: readonly T[]) => arr[Math.floor(rng() * arr.length)];

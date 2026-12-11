@@ -2,70 +2,20 @@
  * Live-mode task box: pick an Ollama chat model (with size/context labels) and enqueue work.
  * Switching models is per-task — no server restart required.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useT } from '../i18n/index.ts';
+import { ensureLocalAgentSession, refreshLocalAgentStatus, useLocalAgentStatus } from './localAgentStatus.ts';
 import { cx } from './ui.tsx';
-
-interface ChatModelDetail {
-  name: string;
-  label?: string;
-  sizeBytes?: number | null;
-  contextLength?: number | null;
-  parameterSize?: string | null;
-}
-
-interface TaskProgressEntry {
-  ts: number;
-  event: string;
-  detail?: string;
-}
-
-interface TaskStatusRecord {
-  id?: string;
-  phase?: string;
-  error?: string;
-  progress?: TaskProgressEntry[];
-  result?: { summary?: string; ok?: boolean };
-}
-
-interface PoolMember {
-  id: string;
-  name: string;
-  specialty: string;
-  roleLabel: string;
-  status: string;
-}
-
-interface AgentStatus {
-  busy?: boolean;
-  workspace?: string;
-  activeTaskId?: string | null;
-  tasks?: Record<string, TaskStatusRecord>;
-  pool?: PoolMember[];
-  ollama?: {
-    ok?: boolean;
-    model?: string | null;
-    chatModels?: string[];
-    chatModelDetails?: ChatModelDetail[];
-    models?: string[];
-    error?: string;
-  };
-  runtimes?: {
-    ollama?: { available?: boolean; note?: string };
-    lookatmyquant?: { available?: boolean; note?: string };
-  };
-  last?: TaskStatusRecord;
-}
 
 interface TaskIntakeProps {
   className?: string;
 }
 
-const PREFERRED_KEY = 'doodat-preferred-ollama-model';
+const PREFERRED_KEY = 'dodat-preferred-ollama-model';
 
 function readHmrDraft(): { task?: string; model?: string } {
   try {
-    const raw = sessionStorage.getItem('doodat-hmr-draft');
+    const raw = sessionStorage.getItem('dodat-hmr-draft');
     if (!raw) return {};
     return JSON.parse(raw) as { task?: string; model?: string };
   } catch {
@@ -92,45 +42,32 @@ function writePreferredModel(name: string) {
 export function TaskIntake({ className }: TaskIntakeProps) {
   const t = useT();
   const draft = readHmrDraft();
-  const [status, setStatus] = useState<AgentStatus | null>(null);
+  const status = useLocalAgentStatus();
   const [task, setTask] = useState(draft.task || 'Create hello.txt with exactly the text: hi');
   const [model, setModel] = useState(draft.model || readPreferredModel());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    try {
-      const r = await fetch('/api/local-agent/status');
-      if (!r.ok) return;
-      const body = (await r.json()) as AgentStatus;
-      setStatus(body);
-      setModel((prev) => {
-        const details = body.ollama?.chatModelDetails ?? [];
-        const names =
-          details.length > 0
-            ? details.map((d) => d.name)
-            : body.ollama?.chatModels?.length
-              ? body.ollama.chatModels
-              : body.ollama?.models?.filter((m) => !/embed|llava/i.test(m)) ?? [];
-        if (prev && names.includes(prev)) return prev;
-        const preferred = readPreferredModel();
-        if (preferred && names.includes(preferred)) return preferred;
-        // Prefer huihui-qwen35 when present so Matthew's compact Qwen is one click away
-        const huihui = names.find((n) => /huihui-qwen35/i.test(n));
-        if (huihui) return huihui;
-        return body.ollama?.model || names[0] || '';
-      });
-    } catch {
-      /* offline */
-    }
-  }, []);
-
+  // Keep preferred model in sync when the shared status snapshot changes.
   useEffect(() => {
-    void refresh();
-    const id = window.setInterval(() => void refresh(), 2500);
-    return () => window.clearInterval(id);
-  }, [refresh]);
+    if (!status) return;
+    setModel((prev) => {
+      const details = status.ollama?.chatModelDetails ?? [];
+      const names =
+        details.length > 0
+          ? details.map((d) => d.name)
+          : status.ollama?.chatModels?.length
+            ? status.ollama.chatModels
+            : status.ollama?.models?.filter((m) => !/embed|llava/i.test(m)) ?? [];
+      if (prev && names.includes(prev)) return prev;
+      const preferred = readPreferredModel();
+      if (preferred && names.includes(preferred)) return preferred;
+      const huihui = names.find((n) => /huihui-qwen35/i.test(n));
+      if (huihui) return huihui;
+      return status.ollama?.model || names[0] || '';
+    });
+  }, [status]);
 
   const modelOptions = useMemo(() => {
     const details = status?.ollama?.chatModelDetails;
@@ -152,8 +89,10 @@ export function TaskIntake({ className }: TaskIntakeProps) {
     setBusy(true);
     writePreferredModel(model);
     try {
+      await ensureLocalAgentSession();
       const res = await fetch('/api/local-agent/task', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task, model: model || undefined }),
       });
@@ -170,7 +109,7 @@ export function TaskIntake({ className }: TaskIntakeProps) {
       }
       const who = body.agentName ? ` · ${body.agentName}` : '';
       setMsg(`${t('app.task.queued', { id: body.id, model: body.model || model })}${who}`);
-      void refresh();
+      void refreshLocalAgentStatus();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
